@@ -14,13 +14,14 @@
 </p>
 
 <p align="center">
-  <b>Проста програма для Windows: відео та музика з YouTube в один клік + вбудована бібліотека й плеєр.</b><br>
-  Встав посилання → обери якість → «Скачати» → дивись або слухай прямо в програмі.
+  <b>Проста програма для Windows та Android: відео й музика з YouTube в один клік + вбудована бібліотека і плеєр.</b><br>
+  Встав посилання (або «Поділитися» з YouTube) → обери якість → «Скачати» → дивись чи слухай прямо в додатку.
 </p>
 
 <p align="center">
-  <a href="https://github.com/shemeliakroman/yt-downloader/releases/latest"><img src="https://img.shields.io/github/v/release/shemeliakroman/yt-downloader?label=%D0%97%D0%B0%D0%B2%D0%B0%D0%BD%D1%82%D0%B0%D0%B6%D0%B8%D1%82%D0%B8&style=for-the-badge&color=e5383b" alt="download"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-blue?style=for-the-badge" alt="windows">
+  <a href="https://github.com/shemeliakroman/yt-downloader/releases/latest/download/YT-Downloader.exe"><img src="https://img.shields.io/badge/Windows-.exe-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows EXE"></a>
+  <a href="https://github.com/shemeliakroman/yt-downloader/releases/latest/download/YT-Downloader.apk"><img src="https://img.shields.io/badge/Android-.apk-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android APK"></a>
+  <a href="https://github.com/shemeliakroman/yt-downloader/releases/latest"><img src="https://img.shields.io/github/v/release/shemeliakroman/yt-downloader?label=%D0%A0%D0%B5%D0%BB%D1%96%D0%B7&style=for-the-badge&color=e5383b" alt="release"></a>
   <img src="https://img.shields.io/github/license/shemeliakroman/yt-downloader?style=for-the-badge" alt="license">
   <a href="https://ko-fi.com/romashka12"><img src="https://img.shields.io/badge/Ko--fi-%D0%9F%D1%96%D0%B4%D1%82%D1%80%D0%B8%D0%BC%D0%B0%D1%82%D0%B8-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
 </p>
@@ -33,40 +34,44 @@
 
 ## ✨ Можливості
 
+- 🖥️ **Windows (`.exe`) та 📱 Android (`.apk`)**: єдиний темний стиль і повний функціонал як на ПК, так і на телефоні
+- 📲 **Інтеграція з YouTube на Android**: натисни **«Поділитися» → YT Downloader** прямо в додатку YouTube; `yt-dlp`, `FFmpeg` і `QuickJS` уже вшиті всередину `.apk` (нічого додатково ставити не треба), а файли зберігаються у `Downloads/YTDownloader`
 - 🎬 **Відео до 4K / 8K**: MP4, MKV, WEBM
 - 🎵 **Тільки аудіо**: MP3 (до 320 kbps), M4A, OPUS, FLAC, WAV
-- 📚 **Вбудована бібліотека**: усе завантажене потрапляє туди автоматично, можна додати й просканувати будь-яку папку; обкладинки, пошук, фільтри (Усі / Відео / Аудіо), сортування, безпечне видалення у Кошик
+- 📚 **Вбудована бібліотека**: усе завантажене потрапляє туди автоматично, можна додати й просканувати будь-яку папку; обкладинки, пошук, фільтри (Усі / Відео / Аудіо), сортування та видалення
 - ▶️ **Вбудований плеєр**:
-  - **Відео** — окреме темне вікно плеєра (справжній повний екран без постійних панелей із автоприховуванням та курсора, перемотка, швидкість 0.5x–2x, субтитри, PiP, плейлист, гарячі клавіші `Space`, `←/→`, `J/L`, `M`, `F`, `N/P`, автоконвертація MKV на льоту)
-  - **Аудіо** — компактний міні-плеєр прямо внизу програми (MP3/M4A/OPUS/FLAC/WAV із миттєвою перемоткою з кешу й гучністю, грає навіть під час завантажень і перемикання вкладок)
-- ⚡ **Швидкий старт**: фонове завантаження рушія, миттєве YouTube-прев'ю та кешування метаданих перед завантаженням (4 паралельні потоки)
-- ⌨️ **Гарячі клавіші на будь-якій розкладці** (зокрема українській): `Ctrl+V/C/X/A/Z`, `Space` (play/pause), `Ctrl+1/2` (вкладки), `Ctrl+F` (пошук)
+  - **Відео** — справжній повний екран без постійних панелей (автоприховування керування, перемотка, швидкість 0.5x–2x, субтитри, плейлист, поворот екрана на Android, гарячі клавіші на Windows `Space`, `←/→`, `J/L`, `M`, `F`, `N/P`)
+  - **Аудіо** — компактний міні-плеєр унизу програми (миттєва перемотка, грає під час завантажень і перемикання вкладок, коректно ставиться на паузу при відключенні навушників і ніколи не вмикається сам при їх підключенні)
+- ⚡ **Швидкий старт**: фонове завантаження рушія, миттєве YouTube-прев'ю та скачування у 4 потоки
+- ⌨️ **Гарячі клавіші на будь-якій розкладці (Windows)**: `Ctrl+V/C/X/A/Z`, `Space` (play/pause), `Ctrl+1/2` (вкладки), `Ctrl+F` (пошук)
 - 🌍 **6 мов інтерфейсу** (визначається автоматично): Українська, English, Polski, Deutsch, Español, Français
-- 📋 **Автовставка** та **кілька посилань одразу** (через пробіл)
-- 🖼️ **Прев'ю**: обкладинка, назва, канал, тривалість і максимальна якість
-- 📂 **Плейлисти**: окрема папка, файли пронумеровані, чесний звіт при часткових помилках
-- 🏷️ Вшиває **обкладинку, теги й субтитри**
-- 📺 **Режим сумісності** (H.264, до 1080p): грає на будь-якому телевізорі чи телефоні
-- ⏸️ Кнопка «Стоп» безпечно прибирає лише недокачані `.part`-файли
-- 🔔 Сповіщення про завершення (звук, підсвітка вікна і кнопки «Відтворити» / «Показати у папці»)
-- 💬 Зрозумілі повідомлення про помилки
-- 🔄 **Автооновлення** рушія завантаження (`yt-dlp`) і сповіщення про нові версії програми
-- 💾 Запам'ятовує всі налаштування
+- 📋 **Вставка з буфера** та **кілька посилань одразу**
+- 📂 **Плейлисти** + вшивання **обкладинки, тегів і субтитрів**
+- 📺 **Режим сумісності** (H.264) для будь-яких телевізорів і телефонів
+- 🔄 **Автооновлення** рушія `yt-dlp` прямо в додатку
 
 ## 📥 Встановлення
 
-1. Завантаж **`YT-Downloader.exe`** з [останнього релізу](https://github.com/shemeliakroman/yt-downloader/releases/latest).
-2. Запусти його. Встановлювати нічого не треба.
-3. Залежності для повної роботи:
-   - **FFmpeg** — потрібен для конвертації аудіо (MP3, M4A, OPUS, FLAC, WAV), вбудованого аудіоплеєра, зшивання відео й аудіо, генерації обкладинок та якості понад 720p. Без нього режим «Аудіо» заблоковано, а відео качається готовим файлом до ~720p.
-   - **Deno** — потрібен YouTube, щоб віддавати всі формати й високу якість.
+### 📱 Android (`.apk`, Android 7.0+)
+
+1. Завантаж **[`YT-Downloader.apk`](https://github.com/shemeliakroman/yt-downloader/releases/latest/download/YT-Downloader.apk)** на телефон зі сторінки [останнього релізу](https://github.com/shemeliakroman/yt-downloader/releases/latest).
+2. Відкрий скачаний `.apk` (якщо Android запитає — дозволь *Встановлення з невідомих джерел* для браузера чи файлового менеджера).
+3. Готово! Усе потрібне (`yt-dlp`, `FFmpeg`, `QuickJS`) вже всередині додатка — вставляй посилання або тисни **«Поділитися» → YT Downloader** прямо в YouTube.
+
+### 🖥️ Windows 10 / 11 (`.exe`)
+
+1. Завантаж **[`YT-Downloader.exe`](https://github.com/shemeliakroman/yt-downloader/releases/latest/download/YT-Downloader.exe)** з [останнього релізу](https://github.com/shemeliakroman/yt-downloader/releases/latest).
+2. Запусти його — встановлювати нічого не треба.
+3. Залежності для повної роботи на Windows:
+   - **FFmpeg** — потрібен для конвертації аудіо (MP3, M4A, OPUS, FLAC, WAV), вбудованого аудіоплеєра, зшивання відео й аудіо, генерації обкладинок та якості понад 720p.
+   - **Deno** — потрібен YouTube на ПК, щоб віддавати всі формати й високу якість.
    Якщо чогось немає, внизу вікна з'явиться кнопка **«Встановити»** (через `winget`), або постав вручну:
    ```powershell
    winget install Gyan.FFmpeg DenoLand.Deno
    ```
 
 > [!NOTE]
-> Виконуваний файл `.exe` не має платного цифрового підпису, тому Windows може показувати попередження. Завантажуй програму лише з офіційної сторінки [Releases](https://github.com/shemeliakroman/yt-downloader/releases/latest); вихідний код відкритий, і за бажанням ти можеш [зібрати exe самостійно](#-збірка-з-коду).
+> Файли `.exe` та `.apk` не підписані платним комерційним сертифікатом, тому Windows SmartScreen або Android Play Protect можуть показати попередження. Завантажуй програму лише з офіційної сторінки [Releases](https://github.com/shemeliakroman/yt-downloader/releases/latest); вихідний код відкритий, і ти можеш [зібрати все самостійно](#-збірка-з-коду).
 
 ## ☕ Підтримати автора
 
@@ -74,8 +79,7 @@
 
 ## 🛠️ Збірка з коду
 
-Потрібен Python 3.10+.
-
+**Windows (Python 3.10+):**
 ```powershell
 git clone https://github.com/shemeliakroman/yt-downloader.git
 cd yt-downloader
@@ -84,14 +88,18 @@ python yt_downloader.py        # запустити без збірки
 .\build.bat                    # зібрати dist\YT-Downloader.exe
 ```
 
-Іконка генерується скриптом `make_icon.py`. Релізи збираються автоматично через GitHub Actions при пуші тегу `v*`.
+**Android (JDK 17 + Android SDK 35):**
+```powershell
+cd android
+.\gradlew.bat assembleRelease  # результат у android\app\build\outputs\apk\release\app-release.apk
+```
 
 ## ⚖️ Відмова від відповідальності
 
 Програма призначена для **особистого використання**: збереження власних відео, контенту з вільними ліцензіями (Creative Commons тощо) або матеріалів, на які у тебе є дозвіл. Дотримуйся [Умов використання YouTube](https://www.youtube.com/t/terms) і законів про авторське право своєї країни. Автор не несе відповідальності за те, як використовується програма.
 
-Під капотом: [yt-dlp](https://github.com/yt-dlp/yt-dlp), [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter), [FFmpeg](https://ffmpeg.org), [Deno](https://deno.com).
+Під капотом: [yt-dlp](https://github.com/yt-dlp/yt-dlp), [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter), [youtubedl-android](https://github.com/yausername/youtubedl-android), [AndroidX Media3](https://developer.android.com/media/media3), [FFmpeg](https://ffmpeg.org), [Deno](https://deno.com).
 
 ## 📄 Ліцензія
 
-[MIT](../LICENSE) © 2026 Shemeliak Roman
+Код десктопної версії поширюється за ліцензією [MIT](../LICENSE) © 2026 Shemeliak Roman. Мобільна Android-версія (`android/` та `YT-Downloader.apk`) включає `youtubedl-android` і `FFmpeg` та поширюється на умовах **GPL-3.0**.

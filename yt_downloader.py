@@ -29,7 +29,7 @@ from library import Library, extract_yt_id
 from player import AudioEngine, MediaServer
 
 APP_NAME = "YT Downloader"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 REPO = "shemeliakroman/yt-downloader"
 KOFI_URL = "https://ko-fi.com/romashka12"
 APP_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "YTDownloader"

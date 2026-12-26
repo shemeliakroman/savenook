@@ -399,31 +399,37 @@ class AudioEngine:
                     byte_off = self._seek_byte
                     start_sec = self._base_pos
                     start_paused = self._start_paused
-                    if not mode or not path:
-                        if self._handle:
-                            try:
-                                _winmm.waveOutReset(self._handle)
-                            except Exception:
-                                pass
-                            self._drain_slots(self._handle, slots)
-                        continue
-                    if not self._open_handle_locked():
-                        self._playing = False
-                        self._paused = False
-                        continue
-                    h = self._handle
-                    self._apply_volume_locked()
+                    if not mode or not path or start_paused:
+                        h_close = self._handle
+                        self._handle = None
+                    else:
+                        h_close = None
+                        if not self._open_handle_locked():
+                            self._playing = False
+                            self._paused = False
+                            continue
+                        h = self._handle
+                        self._apply_volume_locked()
+
+                if not mode or not path or start_paused:
+                    if h_close:
+                        try:
+                            _winmm.waveOutReset(h_close)
+                        except Exception:
+                            pass
+                        self._drain_slots(h_close, slots)
+                        try:
+                            _winmm.waveOutClose(h_close)
+                        except Exception:
+                            pass
+                    continue
 
                 try:
                     _winmm.waveOutReset(h)
                 except Exception:
                     pass
                 self._drain_slots(h, slots)
-
-                if start_paused:
-                    _winmm.waveOutPause(h)
-                else:
-                    _winmm.waveOutRestart(h)
+                _winmm.waveOutRestart(h)
 
                 idx = 0
                 ended_naturally = False
@@ -629,37 +635,66 @@ class AudioEngine:
         if dec_th and dec_th.is_alive() and dec_th is not threading.current_thread():
             dec_th.join(timeout=2.0)
 
+    def _snapshot_pos_locked(self):
+        if self._playing and not self._paused and not self._cmd_pending and _winmm and self._handle:
+            mm = MMTIME(TIME_BYTES, 0)
+            rc = _winmm.waveOutGetPosition(self._handle, ctypes.byref(mm), ctypes.sizeof(mm))
+            if rc == 0 and mm.wType == TIME_BYTES:
+                pos = self._base_pos + mm.cb / BYTES_PER_SEC
+                if self.duration and pos > self.duration:
+                    pos = self.duration
+                self._last_pos = pos
+        return self._last_pos
+
     def pause(self):
-        with self._lock:
-            if _winmm and self._handle and self._playing and not self._paused:
-                _winmm.waveOutPause(self._handle)
-                self._paused = True
-            elif self._playing and not self._paused:
-                self._paused = True
-                self._start_paused = True
+        h = None
+        old_str = None
+        with self._cond:
+            if not self._playing or self._paused:
+                return
+            pos = self._snapshot_pos_locked()
+            self._paused = True
+            self._start_paused = True
+            self._base_pos = pos
+            self._last_pos = pos
+            self._seek_byte = int(pos * BYTES_PER_SEC) & ~3
+            self._play_gen += 1
+            old_str = self._str_proc
+            self._str_proc = None
+            self._cmd_pending = True
+            h = self._handle
+            self._cond.notify_all()
+        self._kill_proc_async(old_str)
+        if _winmm and h:
+            try:
+                _winmm.waveOutReset(h)
+            except Exception:
+                pass
 
     def resume(self):
-        with self._lock:
-            if _winmm and self._handle and self._playing and self._paused:
-                _winmm.waveOutRestart(self._handle)
-                self._paused = False
-            elif self._playing and self._paused:
-                self._paused = False
-                self._start_paused = False
+        with self._cond:
+            if not self._playing or not self._paused:
+                return
+            pos = self._last_pos
+            self._paused = False
+            self._start_paused = False
+            self._base_pos = pos
+            self._seek_byte = int(pos * BYTES_PER_SEC) & ~3
+            self._play_gen += 1
+            self._cmd_pending = True
+            self._ensure_feeder_locked()
+            self._cond.notify_all()
 
     def toggle_pause(self):
         with self._lock:
             if not self._playing:
                 return self._paused
-            new_paused = not self._paused
-            self._paused = new_paused
-            self._start_paused = new_paused
-            if _winmm and self._handle:
-                if new_paused:
-                    _winmm.waveOutPause(self._handle)
-                else:
-                    _winmm.waveOutRestart(self._handle)
-            return self._paused
+            currently_paused = self._paused
+        if currently_paused:
+            self.resume()
+            return False
+        self.pause()
+        return True
 
     def seek(self, sec):
         with self._lock:
@@ -675,18 +710,11 @@ class AudioEngine:
 
     def get_position(self):
         with self._lock:
-            if not self._playing:
+            if not self._playing or self._paused:
                 return self._last_pos
             if self._cmd_pending or not _winmm or not self._handle:
                 return self._base_pos
-            mm = MMTIME(TIME_BYTES, 0)
-            rc = _winmm.waveOutGetPosition(self._handle, ctypes.byref(mm), ctypes.sizeof(mm))
-            if rc == 0 and mm.wType == TIME_BYTES:
-                pos = self._base_pos + mm.cb / BYTES_PER_SEC
-                if self.duration and pos > self.duration:
-                    pos = self.duration
-                self._last_pos = pos
-            return self._last_pos
+            return self._snapshot_pos_locked()
 
 
 # ---------------------------------------------------------------- MediaServer
@@ -1098,7 +1126,6 @@ function updateMediaSession(it) {{
       artist: it.channel || '',
       artwork: it.has_thumb ? [{{ src: `/thumb/${{it.id}}?token=${{T}}`, sizes: '224x126', type: 'image/jpeg' }}] : []
     }});
-    navigator.mediaSession.setActionHandler('play', () => v.play());
     navigator.mediaSession.setActionHandler('pause', () => v.pause());
     navigator.mediaSession.setActionHandler('previoustrack', () => step(-1));
     navigator.mediaSession.setActionHandler('nexttrack', () => step(1));
@@ -1634,6 +1661,7 @@ class MediaServer:
                         "--no-first-run",
                         "--no-default-browser-check",
                         "--force-dark-mode",
+                        "--disable-features=HardwareMediaKeyHandling,MediaSessionService",
                     ],
                     creationflags=NO_WINDOW,
                 )
