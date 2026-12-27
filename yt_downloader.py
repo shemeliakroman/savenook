@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.2.1"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))

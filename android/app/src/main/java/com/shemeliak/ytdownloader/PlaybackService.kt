@@ -1,19 +1,29 @@
 package com.shemeliak.ytdownloader
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
+import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 
 /**
  * Background playback service powering lock-screen controls, notification shade,
@@ -81,7 +91,116 @@ object AudioFxController {
     }
 }
 
+@OptIn(UnstableApi::class)
+private class LruArtworkBitmapLoader(context: Context) : BitmapLoader {
+    private val delegate = DataSourceBitmapLoader(context.applicationContext)
+    private val cache = object : LruCache<String, Bitmap>(16) {}
+
+    override fun supportsMimeType(mimeType: String): Boolean = delegate.supportsMimeType(mimeType)
+
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = delegate.decodeBitmap(data)
+
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+        val key = uri.toString()
+        cache.get(key)?.takeIf { !it.isRecycled }?.let { cached ->
+            return Futures.immediateFuture(cached)
+        }
+        val future = delegate.loadBitmap(uri)
+        future.addListener(
+            {
+                runCatching {
+                    val bmp = future.get()
+                    if (!bmp.isRecycled) cache.put(key, bmp)
+                }
+            },
+            MoreExecutors.directExecutor(),
+        )
+        return future
+    }
+}
+
+@OptIn(UnstableApi::class)
+private class AlwaysSkipForwardingPlayer(player: Player) : ForwardingPlayer(player) {
+    private val listenerMap = mutableMapOf<Player.Listener, Player.Listener>()
+
+    private fun augmentCommands(base: Player.Commands): Player.Commands {
+        if (mediaItemCount <= 0) return base
+        return base.buildUpon()
+            .add(COMMAND_SEEK_TO_NEXT)
+            .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+            .add(COMMAND_SEEK_TO_PREVIOUS)
+            .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            .build()
+    }
+
+    override fun getAvailableCommands(): Player.Commands = augmentCommands(super.getAvailableCommands())
+
+    override fun isCommandAvailable(command: Int): Boolean {
+        if (mediaItemCount > 0 && (
+                command == COMMAND_SEEK_TO_NEXT ||
+                command == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ||
+                command == COMMAND_SEEK_TO_PREVIOUS ||
+                command == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+            )
+        ) return true
+        return super.isCommandAvailable(command)
+    }
+
+    override fun addListener(listener: Player.Listener) {
+        val wrapped = object : Player.Listener by listener {
+            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+                listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
+            }
+        }
+        synchronized(listenerMap) { listenerMap[listener] = wrapped }
+        super.addListener(wrapped)
+    }
+
+    override fun removeListener(listener: Player.Listener) {
+        val wrapped = synchronized(listenerMap) { listenerMap.remove(listener) }
+        super.removeListener(wrapped ?: listener)
+    }
+
+    override fun seekToNext() = skipNextWrap()
+    override fun seekToNextMediaItem() = skipNextWrap()
+
+    override fun seekToPrevious() = skipPrevWrap(allowRestart = true)
+    override fun seekToPreviousMediaItem() = skipPrevWrap(allowRestart = false)
+
+    private fun skipNextWrap() {
+        val count = mediaItemCount
+        if (count <= 0) return
+        if (super.hasNextMediaItem()) {
+            super.seekToNextMediaItem()
+        } else if (count > 1) {
+            super.seekTo(0, 0L)
+        } else {
+            super.seekTo(0L)
+        }
+        if (!super.getPlayWhenReady()) super.play()
+    }
+
+    private fun skipPrevWrap(allowRestart: Boolean) {
+        val count = mediaItemCount
+        if (count <= 0) return
+        if (allowRestart && currentPosition > 3_500L) {
+            super.seekTo(0L)
+        } else if (super.hasPreviousMediaItem()) {
+            super.seekToPreviousMediaItem()
+        } else if (count > 1) {
+            super.seekTo(count - 1, 0L)
+        } else {
+            super.seekTo(0L)
+        }
+        if (!super.getPlayWhenReady()) super.play()
+    }
+}
+
 class PlaybackService : MediaSessionService() {
+    companion object {
+        const val EXTRA_OPEN_PLAYER = "extra_open_player"
+    }
+
     private var mediaSession: MediaSession? = null
 
     @OptIn(UnstableApi::class)
@@ -101,17 +220,19 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this)
             .setAudioAttributes(attrs, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
 
-        player.addListener(object : Player.Listener {
+        exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 AudioFxController.attach(audioSessionId)
             }
         })
-        AudioFxController.attach(player.audioSessionId)
+        AudioFxController.attach(exoPlayer.audioSessionId)
+
+        val forwardingPlayer = AlwaysSkipForwardingPlayer(exoPlayer)
 
         val callback = object : MediaSession.Callback {
             override fun onMediaButtonEvent(
@@ -137,8 +258,18 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        mediaSession = MediaSession.Builder(this, player)
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_PLAYER, true)
+        }
+        val sessionPi = PendingIntent.getActivity(
+            this, 3100, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        mediaSession = MediaSession.Builder(this, forwardingPlayer)
             .setCallback(callback)
+            .setSessionActivity(sessionPi)
+            .setBitmapLoader(LruArtworkBitmapLoader(this))
             .build()
     }
 

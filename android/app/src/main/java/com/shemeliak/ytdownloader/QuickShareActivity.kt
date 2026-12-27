@@ -300,7 +300,18 @@ class QuickShareActivity : ComponentActivity() {
                                         audioLang = prefs.getString("audio_lang", "auto") ?: "auto",
                                         subLang = prefs.getString("sub_lang", "auto") ?: "auto",
                                     )
-                                    DownloadManager.enqueueOrStart(applicationContext, params, wifiOnly = false, bypassWifi = true)
+                                    val wifiOnly = prefs.getBoolean("wifi_only", false)
+                                    val started = DownloadManager.enqueueOrStart(
+                                        applicationContext,
+                                        params,
+                                        wifiOnly = wifiOnly,
+                                        bypassWifi = false,
+                                    )
+                                    if (!started) {
+                                        Toast.makeText(applicationContext, I18n.tr(lang, "wifi_only_blocked"), Toast.LENGTH_LONG).show()
+                                        openFullApp(rawText)
+                                        return@Button
+                                    }
                                     Toast.makeText(applicationContext, I18n.tr(lang, "quick_started"), Toast.LENGTH_SHORT).show()
                                     finish()
                                 },

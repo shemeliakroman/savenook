@@ -389,22 +389,23 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         listenAccumMs = 0L
                         viewModelScope.launch(Dispatchers.IO) { libraryRepo.recordPlayStats(cur.channel, secs) }
                     }
-                    // Optional Crossfade volume ramp (only when crossfadeSec > 0)
+                    // Optional Crossfade volume ramp (only when crossfadeSec > 0 and not repeat-one)
                     val cfSec = _ui.value.crossfadeSec
-                    if (cur.kind == "audio" && cfSec > 0 && dur > (cfSec * 2_000L)) {
+                    val repMode = _ui.value.repeatMode
+                    if (cur.kind == "audio" && cfSec > 0 && repMode != "one" && dur > (cfSec * 2_000L)) {
                         val remainMs = dur - pos
                         val cfMs = cfSec * 1_000L
-                        if (remainMs in 1..cfMs) {
-                            val vol = (remainMs.toFloat() / cfMs.toFloat()).coerceIn(0.05f, 1f)
-                            p.volume = vol
-                            if (remainMs <= 350L && crossfadeTriggeredFor != cur.id) {
-                                crossfadeTriggeredFor = cur.id
-                                stepQueue(1, fromAutoNext = true)
-                            }
-                        } else if (pos < cfMs) {
-                            p.volume = (pos.toFloat() / cfMs.toFloat()).coerceIn(0.15f, 1f)
-                        } else if (p.volume < 0.99f) {
-                            p.volume = 1f
+                        val targetVol = when {
+                            remainMs in 1..cfMs -> (remainMs.toFloat() / cfMs.toFloat()).coerceIn(0.05f, 1f)
+                            pos < cfMs -> (pos.toFloat() / cfMs.toFloat()).coerceIn(0.15f, 1f)
+                            else -> 1f
+                        }
+                        if (kotlin.math.abs(p.volume - targetVol) >= 0.04f) {
+                            p.volume = targetVol
+                        }
+                        if (remainMs in 1..350L && crossfadeTriggeredFor != cur.id && (_ui.value.autoNext || repMode == "all")) {
+                            crossfadeTriggeredFor = cur.id
+                            stepQueue(1, fromAutoNext = true)
                         }
                     } else if (p.volume < 0.99f) {
                         p.volume = 1f
@@ -928,11 +929,21 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             libraryRepo.editItemMetadata(id, title, channel)
             val updated = libraryRepo.get(id)
             if (updated != null) {
+                val exoItem = buildExoItem(updated)
                 _ui.update { cur ->
                     cur.copy(
                         currentPlayerItem = if (cur.currentPlayerItem?.id == id) updated else cur.currentPlayerItem,
                         playerQueue = cur.playerQueue.map { if (it.id == id) updated else it },
                     )
+                }
+                viewModelScope.launch(Dispatchers.Main) {
+                    val p = mediaController ?: return@launch
+                    for (i in 0 until p.mediaItemCount) {
+                        if (p.getMediaItemAt(i).mediaId == id) {
+                            runCatching { p.replaceMediaItem(i, exoItem) }
+                            break
+                        }
+                    }
                 }
             }
             reloadLibraryState()
@@ -1599,13 +1610,29 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 lyricsResult = LyricsResult(),
             )
         }
-        p.volume = 1f
-        p.repeatMode = toExoRepeatMode(cur.repeatMode)
-        p.shuffleModeEnabled = cur.shuffle
-        p.setMediaItems(queue.map { buildExoItem(it) }, startIdx, resumeMs)
-        p.prepare()
-        p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
-        p.play()
+        // Only send state-changing IPC calls so SystemUI / Dynamic Island never get spammed
+        if (p.volume < 0.99f) p.volume = 1f
+        val wantRepeat = toExoRepeatMode(cur.repeatMode)
+        if (p.repeatMode != wantRepeat) p.repeatMode = wantRepeat
+        if (p.shuffleModeEnabled != cur.shuffle) p.shuffleModeEnabled = cur.shuffle
+        if (kotlin.math.abs(p.playbackParameters.speed - _ui.value.playbackSpeed) > 0.01f) {
+            p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
+        }
+
+        // Fast path: if queue is unchanged and item is already in ExoPlayer, seek atomically (1 IPC, 0 rebuild lag!)
+        val samePlaylist = overrideQueue == null &&
+            p.mediaItemCount == queue.size &&
+            queue.indices.all { idx -> p.getMediaItemAt(idx).mediaId == queue[idx].id }
+
+        if (samePlaylist) {
+            p.seekTo(startIdx, resumeMs)
+            if (!p.playWhenReady) p.play()
+        } else {
+            val exoItems = queue.map { buildExoItem(it) }
+            p.setMediaItems(exoItems, startIdx, resumeMs)
+            p.prepare()
+            if (!p.playWhenReady) p.play()
+        }
         if (item.kind == "audio" && _ui.value.autoLyrics) loadLyricsForCurrent(force = false)
     }
 
@@ -1659,10 +1686,26 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun buildQueueFor(item: MediaItem): List<MediaItem> {
         val visible = _ui.value.libraryItems.filter { it.exists }
         val sameKind = visible.filter { it.kind == item.kind }
+        if (sameKind.size > 1 && sameKind.any { it.id == item.id }) {
+            return sameKind
+        }
+        // Fallback to full library of same kind (e.g. when launched from Download tab or filtered search)
+        val allSameKind = libraryRepo.listItems(
+            filter = item.kind,
+            query = "",
+            sort = _ui.value.libSort,
+        ).filter { it.exists }
         return when {
+            allSameKind.any { it.id == item.id } -> allSameKind
             sameKind.any { it.id == item.id } -> sameKind
             visible.any { it.id == item.id } -> visible
-            else -> listOf(item) + sameKind
+            else -> listOf(item) + allSameKind
+        }
+    }
+
+    fun openPlayerFromNotification() {
+        if (_ui.value.currentPlayerItem != null) {
+            _ui.update { it.copy(fullPlayerOpen = true, settingsOpen = false) }
         }
     }
 
@@ -1742,15 +1785,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         lastSavedPosMs = 0L
 
         if (p.mediaItemCount > 1) {
-            p.volume = 1f
+            if (p.volume < 0.99f) p.volume = 1f
             if (delta > 0) {
                 if (p.hasNextMediaItem()) {
+                    // Single atomic IPC — avoids double decoder flush & Dynamic Island stutter
                     p.seekToNextMediaItem()
-                    p.seekTo(0L)
-                    p.play()
+                    if (!p.playWhenReady) p.play()
                 } else if (!fromAutoNext || s.repeatMode == "all") {
                     p.seekTo(0, 0L)
-                    p.play()
+                    if (!p.playWhenReady) p.play()
                 } else {
                     p.pause()
                     p.seekTo(0L)
@@ -1758,11 +1801,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             } else {
                 if (p.hasPreviousMediaItem()) {
                     p.seekToPreviousMediaItem()
-                    p.seekTo(0L)
-                    p.play()
+                    if (!p.playWhenReady) p.play()
                 } else {
                     p.seekTo((p.mediaItemCount - 1).coerceAtLeast(0), 0L)
-                    p.play()
+                    if (!p.playWhenReady) p.play()
                 }
             }
             _ui.update { it.copy(positionMs = 0L) }

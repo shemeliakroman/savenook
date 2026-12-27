@@ -23,6 +23,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -144,10 +145,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -160,7 +164,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -176,6 +182,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
@@ -365,9 +373,94 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                var lastPlayerItem by remember { mutableStateOf<MediaItem?>(null) }
-                LaunchedEffect(state.currentPlayerItem) {
-                    if (state.currentPlayerItem != null) lastPlayerItem = state.currentPlayerItem
+                val coroutineScope = rememberCoroutineScope()
+                val density = LocalDensity.current
+                val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(600f) }
+                val dragTravelPx = (screenHeightPx * 0.88f).coerceAtLeast(420f)
+                val expandAnim = remember { Animatable(0f) }
+                val playerSheetVisible by remember { derivedStateOf { expandAnim.value > 0.001f } }
+                var isSheetDragging by remember { mutableStateOf(false) }
+                var animGen by remember { mutableIntStateOf(0) }
+
+                LaunchedEffect(state.fullPlayerOpen, state.currentPlayerItem != null) {
+                    if (isSheetDragging) return@LaunchedEffect
+                    val target = if (state.fullPlayerOpen && state.currentPlayerItem != null) 1f else 0f
+                    if (abs(expandAnim.value - target) > 0.001f) {
+                        val myGen = ++animGen
+                        expandAnim.animateTo(
+                            targetValue = target,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 380f,
+                            ),
+                        )
+                        if (animGen == myGen && target == 0f) {
+                            // settled cleanly
+                        }
+                    }
+                }
+
+                val onSheetDragStart: () -> Unit = {
+                    animGen++
+                    isSheetDragging = true
+                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) { expandAnim.stop() }
+                }
+
+                val onSheetDragDelta: (Float) -> Unit = { dyPx ->
+                    val next = (expandAnim.value - (dyPx / dragTravelPx)).coerceIn(0f, 1f)
+                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) { expandAnim.snapTo(next) }
+                }
+
+                val onSheetDragEnd: (Float, Boolean) -> Unit = { velocityYPxPerSec, startedExpanded ->
+                    val pNow = expandAnim.value
+                    val shouldExpand = when {
+                        velocityYPxPerSec < -650f -> true
+                        velocityYPxPerSec > 650f -> false
+                        startedExpanded -> pNow > 0.68f
+                        else -> pNow > 0.28f
+                    }
+                    val target = if (shouldExpand) 1f else 0f
+                    val initVel = (-velocityYPxPerSec / dragTravelPx).coerceIn(-8f, 8f)
+                    val myGen = ++animGen
+                    coroutineScope.launch {
+                        expandAnim.animateTo(
+                            targetValue = target,
+                            initialVelocity = initVel,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = 420f,
+                            ),
+                        )
+                        if (animGen == myGen) {
+                            isSheetDragging = false
+                            if (shouldExpand) vm.expandToFullPlayer() else vm.closeFullPlayer()
+                        }
+                    }
+                }
+
+                val onRequestCloseFullPlayer: () -> Unit = {
+                    if (state.currentPlayerItem?.kind == "video") {
+                        animGen++
+                        isSheetDragging = false
+                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) { expandAnim.snapTo(0f) }
+                        vm.closeFullPlayer()
+                    } else {
+                        val myGen = ++animGen
+                        isSheetDragging = true
+                        coroutineScope.launch {
+                            expandAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 420f,
+                                ),
+                            )
+                            if (animGen == myGen) {
+                                isSheetDragging = false
+                                vm.closeFullPlayer()
+                            }
+                        }
+                    }
                 }
 
                 Box(modifier = Modifier.fillMaxSize().background(palette.bg)) {
@@ -401,11 +494,15 @@ class MainActivity : ComponentActivity() {
                                         InlineMiniPlayer(
                                             state = state,
                                             palette = palette,
+                                            expandProgress = { expandAnim.value },
                                             onTogglePlayPause = vm::togglePlayPause,
                                             onPrev = { vm.stepQueue(-1) },
                                             onNext = { vm.stepQueue(1) },
                                             onSeekTo = vm::seekTo,
                                             onExpand = vm::expandToFullPlayer,
+                                            onSheetDragStart = onSheetDragStart,
+                                            onSheetDragDelta = onSheetDragDelta,
+                                            onSheetDragEnd = { velY -> onSheetDragEnd(velY, false) },
                                             onClose = vm::stopPlayer,
                                         )
                                     }
@@ -480,52 +577,40 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = state.fullPlayerOpen && state.currentPlayerItem != null,
-                        enter = slideInVertically(
-                            initialOffsetY = { it },
-                            animationSpec = spring(
-                                dampingRatio = 0.88f,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        ) + fadeIn(tween(180)),
-                        exit = slideOutVertically(
-                            targetOffsetY = { it },
-                            animationSpec = tween(260, easing = FastOutSlowInEasing),
-                        ) + fadeOut(tween(190)),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        val renderItem = state.currentPlayerItem ?: lastPlayerItem
-                        if (renderItem != null) {
-                            PlayerScreen(
-                                state = if (state.currentPlayerItem != null) state else state.copy(currentPlayerItem = renderItem),
-                                player = player,
-                                palette = palette,
-                                isInPipMode = isInPip,
-                                gesturesEnabled = state.gesturesEnabled,
-                                onClose = vm::closeFullPlayer,
-                                onEnterPip = ::enterVideoPip,
-                                onTogglePlayPause = vm::togglePlayPause,
-                                onSeekTo = vm::seekTo,
-                                onSeekBy = vm::seekBy,
-                                onStepQueue = vm::stepQueue,
-                                onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
-                                onSetSpeed = vm::setPlaybackSpeed,
-                                onTempSpeed = vm::setTemporarySpeed,
-                                onToggleSubs = vm::toggleSubtitles,
-                                onToggleAutoNext = vm::toggleAutoNext,
-                                onOpenExternal = ::openInExternalPlayer,
-                                onShare = ::shareMediaItem,
-                                onToggleShuffle = vm::toggleShuffle,
-                                onCycleRepeat = vm::cycleRepeatMode,
-                                onSetSleep = vm::setSleepTimer,
-                                onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
-                                onSelectEqPreset = vm::setEqPreset,
-                                onSetEqBand = vm::setEqBand,
-                                onSetBassBoost = vm::setBassBoost,
-                                onSelectAudioTrack = vm::selectAudioTrack,
-                            )
-                        }
+                    val activeItem = state.currentPlayerItem
+                    if (activeItem != null && (playerSheetVisible || state.fullPlayerOpen || isInPip)) {
+                        PlayerScreen(
+                            state = state,
+                            player = player,
+                            palette = palette,
+                            isInPipMode = isInPip,
+                            gesturesEnabled = state.gesturesEnabled,
+                            expandProgress = { if (isInPip) 1f else expandAnim.value },
+                            onSheetDragStart = onSheetDragStart,
+                            onSheetDragDelta = onSheetDragDelta,
+                            onSheetDragEnd = { velY -> onSheetDragEnd(velY, true) },
+                            onClose = onRequestCloseFullPlayer,
+                            onEnterPip = ::enterVideoPip,
+                            onTogglePlayPause = vm::togglePlayPause,
+                            onSeekTo = vm::seekTo,
+                            onSeekBy = vm::seekBy,
+                            onStepQueue = vm::stepQueue,
+                            onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
+                            onSetSpeed = vm::setPlaybackSpeed,
+                            onTempSpeed = vm::setTemporarySpeed,
+                            onToggleSubs = vm::toggleSubtitles,
+                            onToggleAutoNext = vm::toggleAutoNext,
+                            onOpenExternal = ::openInExternalPlayer,
+                            onShare = ::shareMediaItem,
+                            onToggleShuffle = vm::toggleShuffle,
+                            onCycleRepeat = vm::cycleRepeatMode,
+                            onSetSleep = vm::setSleepTimer,
+                            onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
+                            onSelectEqPreset = vm::setEqPreset,
+                            onSetEqBand = vm::setEqBand,
+                            onSetBassBoost = vm::setBassBoost,
+                            onSelectAudioTrack = vm::selectAudioTrack,
+                        )
                     }
 
                     val updTag = state.appUpdateTag
@@ -783,6 +868,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleShareIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(PlaybackService.EXTRA_OPEN_PLAYER, false)) {
+            vm.openPlayerFromNotification()
+            return
+        }
         val playId = intent.getStringExtra(DownloadService.EXTRA_PLAY_ITEM_ID)
         if (!playId.isNullOrBlank()) {
             vm.playItemById(playId)
@@ -2786,11 +2875,15 @@ private fun LibraryCard(
 private fun InlineMiniPlayer(
     state: UiState,
     palette: AppPalette,
+    expandProgress: () -> Float,
     onTogglePlayPause: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onExpand: () -> Unit,
+    onSheetDragStart: () -> Unit,
+    onSheetDragDelta: (Float) -> Unit,
+    onSheetDragEnd: (Float) -> Unit,
     onClose: () -> Unit,
 ) {
     val item = state.currentPlayerItem ?: return
@@ -2798,104 +2891,112 @@ private fun InlineMiniPlayer(
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var rawSwipeX by remember { mutableFloatStateOf(0f) }
-    var rawDragUpY by remember { mutableFloatStateOf(0f) }
-    var isDraggingGesture by remember { mutableStateOf(false) }
+    var isHorizontalDragging by remember { mutableStateOf(false) }
     val animSwipeX by animateFloatAsState(
         targetValue = rawSwipeX,
-        animationSpec = if (isDraggingGesture) snap() else spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        animationSpec = if (isHorizontalDragging) snap() else spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
         label = "miniSwipeX",
-    )
-    val animDragUpY by animateFloatAsState(
-        targetValue = rawDragUpY,
-        animationSpec = if (isDraggingGesture) snap() else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
-        label = "miniDragUpY",
     )
     val curOnPrev by rememberUpdatedState(onPrev)
     val curOnNext by rememberUpdatedState(onNext)
-    val curOnExpand by rememberUpdatedState(onExpand)
+    val curOnSheetDragStart by rememberUpdatedState(onSheetDragStart)
+    val curOnSheetDragDelta by rememberUpdatedState(onSheetDragDelta)
+    val curOnSheetDragEnd by rememberUpdatedState(onSheetDragEnd)
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
-    val expandThresholdPx = with(density) { 34.dp.toPx() }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
     val fraction = if (dragging) dragFraction else (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
     val curSec = ((fraction * totalMs).toLong() / 1000L).coerceAtLeast(0L)
     val totSec = (state.durationMs / 1000L).coerceAtLeast(item.durationSec)
+    val curExpandProgress by rememberUpdatedState(expandProgress)
 
-    Surface(
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.cardBorder),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+    // Static outer Box: never translates, so continuous 1:1 vertical drag up to top of screen stays jitter-free!
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                translationY = animDragUpY * 0.55f
-                val liftFrac = (-animDragUpY / 180f).coerceIn(0f, 1f)
-                scaleX = 1f + liftFrac * 0.025f
-                scaleY = 1f + liftFrac * 0.025f
+            .pointerInput(item.id) {
+                var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet expand
+                var accumX = 0f
+                var accumY = 0f
+                val velocityTracker = VelocityTracker()
+                detectDragGestures(
+                    onDragStart = {
+                        axis = 0
+                        accumX = 0f
+                        accumY = 0f
+                        rawSwipeX = 0f
+                        isHorizontalDragging = false
+                        velocityTracker.resetTracking()
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (change.isConsumed) return@detectDragGestures
+                        accumX += dragAmount.x
+                        accumY += dragAmount.y
+                        if (axis == 0 && (abs(accumX) > 8f || abs(accumY) > 8f)) {
+                            axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                            if (axis == 2) {
+                                curOnSheetDragStart()
+                                velocityTracker.resetTracking()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                curOnSheetDragDelta(accumY)
+                                change.consume()
+                                return@detectDragGestures
+                            }
+                        }
+                        when (axis) {
+                            1 -> {
+                                change.consume()
+                                isHorizontalDragging = true
+                                rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-160f, 160f)
+                            }
+                            2 -> {
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                curOnSheetDragDelta(dragAmount.y)
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        when (axis) {
+                            1 -> {
+                                val dx = rawSwipeX
+                                isHorizontalDragging = false
+                                rawSwipeX = 0f
+                                if (dx < -swipeThresholdPx) curOnNext()
+                                else if (dx > swipeThresholdPx) curOnPrev()
+                            }
+                            2 -> {
+                                val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                                curOnSheetDragEnd(velY)
+                            }
+                        }
+                        axis = 0
+                    },
+                    onDragCancel = {
+                        if (axis == 1) {
+                            isHorizontalDragging = false
+                            rawSwipeX = 0f
+                        } else if (axis == 2) {
+                            curOnSheetDragEnd(0f)
+                        }
+                        axis = 0
+                    },
+                )
             },
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            // Swipe-up handle + unified drag zone (up = expand full player, left/right = skip track)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(item.id) {
-                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical expand
-                        var accumX = 0f
-                        var accumY = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                axis = 0
-                                accumX = 0f
-                                accumY = 0f
-                                rawSwipeX = 0f
-                                rawDragUpY = 0f
-                                isDraggingGesture = false
-                            },
-                            onDrag = { change, dragAmount ->
-                                accumX += dragAmount.x
-                                accumY += dragAmount.y
-                                if (axis == 0 && (abs(accumX) > 10f || abs(accumY) > 10f)) {
-                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
-                                }
-                                when (axis) {
-                                    1 -> {
-                                        change.consume()
-                                        isDraggingGesture = true
-                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-160f, 160f)
-                                    }
-                                    2 -> {
-                                        change.consume()
-                                        isDraggingGesture = true
-                                        rawDragUpY = (rawDragUpY + dragAmount.y).coerceIn(-180f, 16f)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                when (axis) {
-                                    1 -> {
-                                        val dx = rawSwipeX
-                                        if (dx < -swipeThresholdPx) curOnNext()
-                                        else if (dx > swipeThresholdPx) curOnPrev()
-                                    }
-                                    2 -> {
-                                        if (rawDragUpY < -expandThresholdPx) curOnExpand()
-                                    }
-                                }
-                                isDraggingGesture = false
-                                rawSwipeX = 0f
-                                rawDragUpY = 0f
-                                axis = 0
-                            },
-                            onDragCancel = {
-                                isDraggingGesture = false
-                                rawSwipeX = 0f
-                                rawDragUpY = 0f
-                                axis = 0
-                            },
-                        )
-                    },
-            ) {
+        Surface(
+            color = palette.card,
+            border = BorderStroke(1.dp, palette.cardBorder),
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val p = curExpandProgress().coerceIn(0f, 1f)
+                    alpha = (1f - p * 3.2f).coerceIn(0f, 1f)
+                    translationY = -p * 28f
+                },
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2928,7 +3029,7 @@ private fun InlineMiniPlayer(
                         }
                     }
                     Spacer(Modifier.width(10.dp))
-                    // Center tap = Pause / Resume; swipe left/right = Next / Prev; swipe up = Expand
+                    // Center tap = Pause / Resume; swipe left/right = Next / Prev; drag up = Continuous Expand
                     Column(modifier = Modifier.weight(1f).clickable { onTogglePlayPause() }) {
                         Text(item.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "), color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2951,20 +3052,20 @@ private fun InlineMiniPlayer(
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted, modifier = Modifier.size(18.dp))
                     }
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text(MainViewModel.formatDuration(curSec), color = palette.textMuted, fontSize = 11.sp)
-                SleekSeekBar(
-                    fraction = fraction,
-                    accent = palette.accent,
-                    inactiveColor = palette.cardBorder,
-                    trackHeight = 4.5.dp,
-                    thumbRadius = 6.dp,
-                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(26.dp),
-                    onScrub = { v -> dragging = true; dragFraction = v },
-                    onScrubFinished = { v -> val target = (v * totalMs).toLong(); dragging = false; onSeekTo(target) },
-                )
-                Text(MainViewModel.formatDuration(totSec), color = palette.textMuted, fontSize = 11.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(MainViewModel.formatDuration(curSec), color = palette.textMuted, fontSize = 11.sp)
+                    SleekSeekBar(
+                        fraction = fraction,
+                        accent = palette.accent,
+                        inactiveColor = palette.cardBorder,
+                        trackHeight = 4.5.dp,
+                        thumbRadius = 6.dp,
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(26.dp),
+                        onScrub = { v -> dragging = true; dragFraction = v },
+                        onScrubFinished = { v -> val target = (v * totalMs).toLong(); dragging = false; onSeekTo(target) },
+                    )
+                    Text(MainViewModel.formatDuration(totSec), color = palette.textMuted, fontSize = 11.sp)
+                }
             }
         }
     }

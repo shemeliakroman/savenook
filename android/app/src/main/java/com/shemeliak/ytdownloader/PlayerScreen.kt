@@ -87,6 +87,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -105,6 +106,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -353,6 +355,10 @@ fun PlayerScreen(
     palette: AppPalette,
     isInPipMode: Boolean,
     gesturesEnabled: Boolean,
+    expandProgress: () -> Float = { 1f },
+    onSheetDragStart: () -> Unit = {},
+    onSheetDragDelta: (Float) -> Unit = {},
+    onSheetDragEnd: (Float) -> Unit = {},
     onClose: () -> Unit,
     onEnterPip: () -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -381,15 +387,23 @@ fun PlayerScreen(
     val density = LocalDensity.current
     val accent = palette.accent
     val isAudio = item.kind == "audio"
+    val curExpandProgress by rememberUpdatedState(expandProgress)
+    val backEnabled by remember { derivedStateOf { curExpandProgress() > 0.25f } }
+    val hideSystemBars by remember(isAudio, isInPipMode) {
+        derivedStateOf { !isAudio && (isInPipMode || curExpandProgress() > 0.85f) }
+    }
+    val keepScreenLit by remember(isAudio, isInPipMode) {
+        derivedStateOf { !isAudio && (isInPipMode || curExpandProgress() > 0.5f) }
+    }
 
-    BackHandler { onClose() }
+    BackHandler(enabled = backEnabled) { onClose() }
 
-    DisposableEffect(isAudio) {
+    DisposableEffect(isAudio, hideSystemBars, keepScreenLit) {
         val activity = context.findActivity()
         val window = activity?.window
-        view.keepScreenOn = !isAudio
+        view.keepScreenOn = keepScreenLit
         val controller = if (window != null) WindowCompat.getInsetsController(window, view) else null
-        if (!isAudio) {
+        if (hideSystemBars) {
             controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller?.hide(WindowInsetsCompat.Type.systemBars())
         } else {
@@ -415,7 +429,7 @@ fun PlayerScreen(
     var trackMenuOpen by remember { mutableStateOf(false) }
     var forcedLandscape by remember { mutableStateOf(false) }
 
-    // Audio swipe-to-skip & interactive swipe-down-to-collapse state
+    // Audio horizontal track-skip state + continuous vertical sheet drag callbacks
     var rawSwipeX by remember { mutableFloatStateOf(0f) }
     var isSwipeXDragging by remember { mutableStateOf(false) }
     val animSwipeX by animateFloatAsState(
@@ -427,23 +441,12 @@ fun PlayerScreen(
         label = "swipeX",
     )
 
-    var rawDismissY by remember { mutableFloatStateOf(0f) }
-    var isDismissDragging by remember { mutableStateOf(false) }
-    val animDismissY by animateFloatAsState(
-        targetValue = rawDismissY,
-        animationSpec = if (isDismissDragging) snap() else spring(
-            dampingRatio = 0.84f,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "dismissY",
-    )
-
-    val curOnClose by rememberUpdatedState(onClose)
+    val curOnSheetDragStart by rememberUpdatedState(onSheetDragStart)
+    val curOnSheetDragDelta by rememberUpdatedState(onSheetDragDelta)
+    val curOnSheetDragEnd by rememberUpdatedState(onSheetDragEnd)
     val curOnStepQueue by rememberUpdatedState(onStepQueue)
     val curOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(480f) }
-    val dismissThresholdPx = with(density) { 105.dp.toPx() }
-    val flingStepPx = with(density) { 18.dp.toPx() }
 
     // Dynamic ambient glow color extracted from artwork (#1)
     var targetGlow by remember { mutableStateOf(accent) }
@@ -521,25 +524,111 @@ fun PlayerScreen(
     }
 
     val swipeThresholdPx = with(density) { 68.dp.toPx() }
-    val dismissFrac = (animDismissY / screenHeightPx).coerceIn(0f, 1f)
-    val backdropAlpha = if (animDismissY > 1f) (1f - dismissFrac * 0.85f).coerceIn(0f, 0.72f) else 0f
-    val sheetCorner = (dismissFrac * 32f).dp
-    val sheetScale = 1f - dismissFrac * 0.055f
 
+    // Static outer container: NEVER translates, and expandProgress is read ONLY in graphicsLayer (0 recompositions = locked 120fps!)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = backdropAlpha))
+            .then(
+                if (isAudio && !isInPipMode) {
+                    Modifier.pointerInput(item.id) {
+                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet drag
+                        var accumX = 0f
+                        var accumY = 0f
+                        val velocityTracker = VelocityTracker()
+                        detectDragGestures(
+                            onDragStart = {
+                                axis = 0
+                                accumX = 0f
+                                accumY = 0f
+                                rawSwipeX = 0f
+                                isSwipeXDragging = false
+                                velocityTracker.resetTracking()
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (change.isConsumed) return@detectDragGestures
+                                accumX += dragAmount.x
+                                accumY += dragAmount.y
+                                if (axis == 0 && (abs(accumX) > 8f || abs(accumY) > 8f)) {
+                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                                    if (axis == 2) {
+                                        curOnSheetDragStart()
+                                        velocityTracker.resetTracking()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        curOnSheetDragDelta(accumY)
+                                        change.consume()
+                                        return@detectDragGestures
+                                    }
+                                }
+                                when (axis) {
+                                    1 -> {
+                                        change.consume()
+                                        isSwipeXDragging = true
+                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-220f, 220f)
+                                    }
+                                    2 -> {
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        curOnSheetDragDelta(dragAmount.y)
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                when (axis) {
+                                    1 -> {
+                                        val dx = rawSwipeX
+                                        isSwipeXDragging = false
+                                        rawSwipeX = 0f
+                                        if (dx < -swipeThresholdPx) {
+                                            curOnStepQueue(1)
+                                        } else if (dx > swipeThresholdPx) {
+                                            curOnStepQueue(-1)
+                                        }
+                                    }
+                                    2 -> {
+                                        val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                                        curOnSheetDragEnd(velY)
+                                    }
+                                }
+                                axis = 0
+                            },
+                            onDragCancel = {
+                                if (axis == 1) {
+                                    isSwipeXDragging = false
+                                    rawSwipeX = 0f
+                                } else if (axis == 2) {
+                                    curOnSheetDragEnd(0f)
+                                }
+                                axis = 0
+                            },
+                        )
+                    }
+                } else Modifier
+            )
     ) {
+        // Smooth dimming backdrop behind the sliding player sheet (GPU layer only, 0 recompositions)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val pr = if (isInPipMode) 1f else curExpandProgress().coerceIn(0f, 1f)
+                    alpha = (pr * 0.80f).coerceIn(0f, 0.80f)
+                }
+                .background(Color.Black)
+        )
     Box(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = animDismissY
-                scaleX = sheetScale
-                scaleY = sheetScale
-                if (animDismissY > 1f) {
-                    shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
+                val pr = if (isInPipMode) 1f else curExpandProgress().coerceIn(0f, 1f)
+                val inv = 1f - pr
+                translationY = inv * screenHeightPx
+                val sc = 0.94f + 0.06f * pr
+                scaleX = sc
+                scaleY = sc
+                if (inv > 0.002f) {
+                    val corner = (inv * 28f).dp
+                    shape = RoundedCornerShape(topStart = corner, topEnd = corner)
                     clip = true
                 }
             }
@@ -639,7 +728,7 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            // Dynamic Ambient Glow Background + unified axis-locked swipe (left/right = skip, down = smooth collapse, tap = play/pause)
+            // Dynamic Ambient Glow Background + center tap play/pause (drags handled by static outer container)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -656,73 +745,6 @@ fun PlayerScreen(
                     .pointerInput(item.id) {
                         detectTapGestures(
                             onTap = { curOnTogglePlayPause() },
-                        )
-                    }
-                    .pointerInput(item.id) {
-                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical collapse
-                        var accumX = 0f
-                        var accumY = 0f
-                        var lastDy = 0f
-                        detectDragGestures(
-                            onDragStart = {
-                                axis = 0
-                                accumX = 0f
-                                accumY = 0f
-                                lastDy = 0f
-                                rawSwipeX = 0f
-                                isSwipeXDragging = false
-                                isDismissDragging = false
-                            },
-                            onDrag = { change, dragAmount ->
-                                accumX += dragAmount.x
-                                accumY += dragAmount.y
-                                if (axis == 0 && (abs(accumX) > 10f || abs(accumY) > 10f)) {
-                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
-                                }
-                                when (axis) {
-                                    1 -> {
-                                        change.consume()
-                                        isSwipeXDragging = true
-                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-220f, 220f)
-                                    }
-                                    2 -> {
-                                        change.consume()
-                                        isDismissDragging = true
-                                        lastDy = dragAmount.y
-                                        rawDismissY = (rawDismissY + dragAmount.y).coerceAtLeast(0f)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                when (axis) {
-                                    1 -> {
-                                        val dx = rawSwipeX
-                                        isSwipeXDragging = false
-                                        rawSwipeX = 0f
-                                        if (dx < -swipeThresholdPx) {
-                                            curOnStepQueue(1)
-                                        } else if (dx > swipeThresholdPx) {
-                                            curOnStepQueue(-1)
-                                        }
-                                    }
-                                    2 -> {
-                                        isDismissDragging = false
-                                        if (rawDismissY > dismissThresholdPx || (rawDismissY > 36f && lastDy > flingStepPx)) {
-                                            curOnClose()
-                                        } else {
-                                            rawDismissY = 0f
-                                        }
-                                    }
-                                }
-                                axis = 0
-                            },
-                            onDragCancel = {
-                                isSwipeXDragging = false
-                                isDismissDragging = false
-                                rawSwipeX = 0f
-                                rawDismissY = 0f
-                                axis = 0
-                            },
                         )
                     }
             ) {
@@ -827,44 +849,14 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top bar lowered safely below camera cutout & status bar (+ swipe-down handle in audio mode)
+                // Top bar lowered safely below camera cutout & status bar (+ visual drag handle in audio mode)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.76f), Color.Transparent)))
                         .statusBarsPadding()
-                        .displayCutoutPadding()
-                        .then(
-                            if (isAudio) {
-                                Modifier.pointerInput(item.id) {
-                                    var lastDy = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            lastDy = 0f
-                                            isDismissDragging = true
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            lastDy = dragAmount
-                                            rawDismissY = (rawDismissY + dragAmount).coerceAtLeast(0f)
-                                        },
-                                        onDragEnd = {
-                                            isDismissDragging = false
-                                            if (rawDismissY > dismissThresholdPx || (rawDismissY > 36f && lastDy > flingStepPx)) {
-                                                curOnClose()
-                                            } else {
-                                                rawDismissY = 0f
-                                            }
-                                        },
-                                        onDragCancel = {
-                                            isDismissDragging = false
-                                            rawDismissY = 0f
-                                        },
-                                    )
-                                }
-                            } else Modifier
-                        ),
+                        .displayCutoutPadding(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (isAudio) {

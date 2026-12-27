@@ -701,35 +701,39 @@ class LibraryRepo private constructor(private val context: Context) {
         return Triple(plAdded, spAdded, missing)
     }
 
-    private fun saveScaledThumb(bmp: Bitmap, outFile: File): String? {
+    private fun saveScaledThumb(bmp: Bitmap, outFile: File, square: Boolean = false): String? {
         return try {
-            val tw = 224
-            val th = 126
+            val tw = if (square) 384 else 384
+            val th = if (square) 384 else 216
             val scale = maxOf(tw.toFloat() / bmp.width, th.toFloat() / bmp.height)
             val sw = maxOf(tw, (bmp.width * scale).toInt())
             val sh = maxOf(th, (bmp.height * scale).toInt())
             val scaled = Bitmap.createScaledBitmap(bmp, sw, sh, true)
             val cropped = Bitmap.createBitmap(scaled, (sw - tw) / 2, (sh - th) / 2, tw, th)
             FileOutputStream(outFile).use { fos ->
-                cropped.compress(Bitmap.CompressFormat.JPEG, 84, fos)
+                cropped.compress(Bitmap.CompressFormat.JPEG, if (square) 88 else 85, fos)
             }
+            if (cropped !== scaled) cropped.recycle()
+            if (scaled !== bmp) scaled.recycle()
             outFile.absolutePath
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun downloadYtThumb(urlOrName: String?, outFile: File): String? {
+    private fun downloadYtThumb(urlOrName: String?, outFile: File, square: Boolean = false): String? {
         val vid = extractYtId(urlOrName) ?: return null
         return try {
-            val conn = (URL("https://i.ytimg.com/vi/$vid/mqdefault.jpg").openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://i.ytimg.com/vi/$vid/hqdefault.jpg").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 6000
-                setRequestProperty("User-Agent", "YT Downloader/2.4")
+                setRequestProperty("User-Agent", "SaveNook/3.2")
             }
             conn.inputStream.use { ins ->
                 val bmp = BitmapFactory.decodeStream(ins) ?: return null
-                saveScaledThumb(bmp, outFile)
+                val res = saveScaledThumb(bmp, outFile, square = square)
+                bmp.recycle()
+                res
             }
         } catch (_: Exception) {
             null
@@ -781,7 +785,8 @@ class LibraryRepo private constructor(private val context: Context) {
                 if (br > 0) res = "${br / 1000L} kbps"
                 mmr.embeddedPicture?.let { bytes ->
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bmp ->
-                        thumb = saveScaledThumb(bmp, outThumb)
+                        thumb = saveScaledThumb(bmp, outThumb, square = true)
+                        bmp.recycle()
                     }
                 }
             }
@@ -793,7 +798,7 @@ class LibraryRepo private constructor(private val context: Context) {
             }
         }
         if (thumb == null) {
-            thumb = downloadYtThumb(fallbackUrl ?: file?.name, outThumb)
+            thumb = downloadYtThumb(fallbackUrl ?: file?.name, outThumb, square = (kind == "audio"))
         }
         return ProbedMeta(dur, res, title, artist, thumb)
     }
@@ -887,7 +892,8 @@ class LibraryRepo private constructor(private val context: Context) {
         if (coverOverrideFile != null && coverOverrideFile.exists()) {
             runCatching {
                 BitmapFactory.decodeFile(coverOverrideFile.absolutePath)?.let { bmp ->
-                    saveScaledThumb(bmp, File(thumbsDir, "$finalId.jpg"))?.let { finalThumb = it }
+                    saveScaledThumb(bmp, File(thumbsDir, "$finalId.jpg"), square = (kind == "audio"))?.let { finalThumb = it }
+                    bmp.recycle()
                 }
             }
             if (probed.thumbPath != null && probed.thumbPath != finalThumb) {
