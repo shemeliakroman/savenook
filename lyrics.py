@@ -48,9 +48,11 @@ def parse_lrc(text):
 def _split_artist_title(item):
     title = _clean_query_part(item.get("title") or "")
     artist = _clean_query_part(item.get("channel") or "")
+    artist = re.sub(r"\s*(?:-|–|—)?\s*topic$", "", artist, flags=re.I).strip()
+    artist = re.sub(r"\s*vevo$", "", artist, flags=re.I).strip()
     if " - " in title and (not artist or artist.lower() in ("youtube", "unknown", "various artists")):
         parts = title.split(" - ", 1)
-        artist = parts[0].strip()
+        artist = re.sub(r"\s*(?:-|–|—)?\s*topic$", "", parts[0], flags=re.I).strip()
         title = parts[1].strip()
     return artist, title
 

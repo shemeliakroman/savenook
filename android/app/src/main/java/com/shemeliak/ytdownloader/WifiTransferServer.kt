@@ -162,8 +162,10 @@ const r=await fetch('/api/upload?t=$token&name='+encodeURIComponent(f.name),{met
                     val ins = if (uri.scheme == "file") File(uri.path ?: return).inputStream()
                     else context.contentResolver.openInputStream(uri) ?: return
                     val fn = it.displayName.ifBlank { "${it.title}.${it.ext.lowercase()}" }.replace("\"", "_")
+                    val asciiFn = fn.replace(Regex("[^\\x20-\\x7E]"), "_").ifBlank { "media.${it.ext.lowercase()}" }
+                    val utf8Fn = URLEncoder.encode(fn, "UTF-8").replace("+", "%20")
                     val mime = LibraryRepo.mimeForExt(it.ext, it.kind)
-                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: ${it.sizeBytes}\r\nContent-Disposition: attachment; filename=\"$fn\"\r\nConnection: close\r\n\r\n"
+                    val hdr = "HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nContent-Length: ${it.sizeBytes}\r\nContent-Disposition: attachment; filename=\"$asciiFn\"; filename*=UTF-8''$utf8Fn\r\nConnection: close\r\n\r\n"
                     output.write(hdr.encodeToByteArray())
                     ins.use { src ->
                         val buf = ByteArray(65536)

@@ -23,10 +23,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,7 +48,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,9 +61,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
@@ -66,6 +79,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
@@ -75,15 +89,19 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.ViewHeadline
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -115,23 +133,34 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -165,6 +194,30 @@ class MainActivity : ComponentActivity() {
             val player by vm.playerFlow.collectAsState()
             val isInPip by isInPipState
             val palette = ThemeSystem.resolvePalette(this, state.themeId)
+
+            // Dynamically adapt status & navigation bar icons to Light / Dark theme (bugfix)
+            LaunchedEffect(palette.isLight, palette.navBg) {
+                val navColor = palette.navBg.toArgb()
+                if (palette.isLight) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.light(navColor, navColor),
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(navColor),
+                    )
+                }
+            }
+
+            LaunchedEffect(state.toastMessage) {
+                val msg = state.toastMessage
+                if (!msg.isNullOrBlank()) {
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    vm.consumeToast()
+                }
+            }
 
             val scheme = if (palette.isLight) {
                 lightColorScheme(
@@ -550,6 +603,11 @@ class MainActivity : ComponentActivity() {
             vm.playItemById(playId)
             return
         }
+        val fromQuick = intent.getStringExtra(QuickShareActivity.EXTRA_SHARED_URL)
+        if (!fromQuick.isNullOrBlank()) {
+            vm.handleSharedText(fromQuick)
+            return
+        }
         if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!shared.isNullOrBlank()) vm.handleSharedText(shared)
@@ -816,6 +874,21 @@ private fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+
+                    // Start screen picker (Download vs Library)
+                    Text(I18n.tr(state.lang, "start_tab_label"), color = palette.textMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChoicePill(state.startTab == 0, I18n.tr(state.lang, "tab_download"), palette) { vm.setStartTab(0) }
+                        ChoicePill(state.startTab == 1, I18n.tr(state.lang, "tab_library"), palette) { vm.setStartTab(1) }
+                    }
+
+                    // Library layout size picker
+                    Text(I18n.tr(state.lang, "lib_layout_label"), color = palette.textMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        ChoicePill(state.libLayout == "compact", I18n.tr(state.lang, "layout_compact"), palette) { vm.setLibLayout("compact") }
+                        ChoicePill(state.libLayout == "normal", I18n.tr(state.lang, "layout_normal"), palette) { vm.setLibLayout("normal") }
+                        ChoicePill(state.libLayout == "grid", I18n.tr(state.lang, "layout_grid"), palette) { vm.setLibLayout("grid") }
                     }
                 }
 
@@ -1564,57 +1637,188 @@ private fun LibraryTab(
 ) {
     var sortMenuOpen by remember { mutableStateOf(false) }
     var addMenuOpen by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(state.libQuery.isNotEmpty()) }
+    var batchPlMenuOpen by remember { mutableStateOf(false) }
+    var batchDelOpen by remember { mutableStateOf(false) }
+    var renamePlTarget by remember { mutableStateOf<UserPlaylist?>(null) }
+    var deletePlTarget by remember { mutableStateOf<UserPlaylist?>(null) }
+
+    val searchFocus = remember { FocusRequester() }
+    val haptic = LocalHapticFeedback.current
+    val listState = rememberLazyListState()
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val latestItems by rememberUpdatedState(state.libraryItems)
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
-            value = state.libQuery,
-            onValueChange = vm::setLibQuery,
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted) },
-            trailingIcon = {
-                if (state.libQuery.isNotEmpty()) {
-                    IconButton(onClick = { vm.setLibQuery("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textMuted)
+        // Multi-select batch action bar (#6)
+        AnimatedVisibility(visible = state.selectionMode) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, palette.accent),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = I18n.tr(state.lang, "selected_count", "n" to state.selectedIds.size),
+                        color = palette.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        TextButton(onClick = vm::selectAllVisible, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text(I18n.tr(state.lang, "select_all"), color = palette.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(onClick = vm::batchFavorite, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Favorite, contentDescription = null, tint = palette.accent, modifier = Modifier.size(19.dp))
+                        }
+                        Box {
+                            IconButton(onClick = { batchPlMenuOpen = true }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = batchPlMenuOpen, onDismissRequest = { batchPlMenuOpen = false }, containerColor = palette.card) {
+                                state.playlists.forEach { pl ->
+                                    DropdownMenuItem(
+                                        text = { Text(pl.name, color = palette.textPrimary) },
+                                        onClick = { batchPlMenuOpen = false; vm.batchAddToPlaylist(pl.id) },
+                                    )
+                                }
+                            }
+                        }
+                        IconButton(
+                            onClick = { if (state.selectedIds.isNotEmpty()) batchDelOpen = true },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = vm::clearSelection, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(19.dp))
+                        }
                     }
                 }
-            },
-            placeholder = { Text(I18n.tr(state.lang, "lib_search"), color = palette.textMuted, fontSize = 13.sp) },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.inputBg,
-                unfocusedContainerColor = palette.inputBg,
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.cardBorder,
-                focusedTextColor = palette.textPrimary,
-                unfocusedTextColor = palette.textPrimary,
-                cursorColor = palette.accent,
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        )
+            }
+        }
 
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        // Hidden expandable search bar (slides out on 🔍 button click)
+        AnimatedVisibility(visible = searchOpen) {
+            OutlinedTextField(
+                value = state.libQuery,
+                onValueChange = vm::setLibQuery,
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted) },
+                trailingIcon = {
+                    IconButton(onClick = {
+                        vm.setLibQuery("")
+                        searchOpen = false
+                    }) {
+                        Icon(Icons.Default.Clear, contentDescription = "Close", tint = palette.textMuted)
+                    }
+                },
+                placeholder = { Text(I18n.tr(state.lang, "lib_search"), color = palette.textMuted, fontSize = 13.sp) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = palette.inputBg,
+                    unfocusedContainerColor = palette.inputBg,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.cardBorder,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    cursorColor = palette.accent,
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+            )
+        }
+
+        // Filter row + compact 🔍 search toggle + layout switcher + sort
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
                 listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
                     val lbl = if (key == "favorites") "❤️" else I18n.tr(state.lang, trKey)
                     ChoicePill(state.libFilter == key, lbl, palette) { vm.setLibFilter(key) }
                 }
             }
-            Spacer(Modifier.width(6.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
+                border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
+                onClick = {
+                    if (searchOpen && state.libQuery.isNotEmpty()) vm.setLibQuery("")
+                    searchOpen = !searchOpen
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = if (searchOpen || state.libQuery.isNotEmpty()) Color.White else palette.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
+                onClick = {
+                    val next = when (state.libLayout) {
+                        "compact" -> "normal"
+                        "normal" -> "grid"
+                        else -> "compact"
+                    }
+                    vm.setLibLayout(next)
+                },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    val icon = when (state.libLayout) {
+                        "compact" -> Icons.Default.ViewHeadline
+                        "grid" -> Icons.Default.GridView
+                        else -> Icons.Default.ViewAgenda
+                    }
+                    Icon(icon, contentDescription = I18n.tr(state.lang, "lib_layout_label"), tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
             Box {
                 val sortLabelKey = when (state.libSort) {
                     "oldest" -> "sort_oldest"
                     "name" -> "sort_name"
                     "size" -> "sort_size"
+                    "custom" -> "sort_custom"
                     else -> "sort_newest"
                 }
                 Surface(shape = RoundedCornerShape(10.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = { sortMenuOpen = true }) {
-                    Text("${I18n.tr(state.lang, sortLabelKey)} ▾", color = palette.textPrimary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
+                    Text(
+                        "${I18n.tr(state.lang, sortLabelKey)} ▾",
+                        color = palette.textPrimary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                    )
                 }
                 DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }, containerColor = palette.card) {
-                    listOf("newest" to "sort_newest", "oldest" to "sort_oldest", "name" to "sort_name", "size" to "sort_size").forEach { (sKey, trKey) ->
+                    listOf(
+                        "newest" to "sort_newest",
+                        "oldest" to "sort_oldest",
+                        "name" to "sort_name",
+                        "size" to "sort_size",
+                        "custom" to "sort_custom",
+                    ).forEach { (sKey, trKey) ->
                         DropdownMenuItem(
                             text = { Text(I18n.tr(state.lang, trKey), color = if (state.libSort == sKey) palette.accent else palette.textPrimary) },
                             onClick = { sortMenuOpen = false; vm.setLibSort(sKey) }
@@ -1624,16 +1828,58 @@ private fun LibraryTab(
             }
         }
 
+        // Source filter chips (#7: All / Downloaded / On device) when device media exists
+        if (state.hasDeviceItems || state.libSource != "all") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                listOf("all" to "src_all", "downloaded" to "src_downloaded", "device" to "src_device").forEach { (k, tk) ->
+                    val sel = state.libSource == k
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (sel) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
+                        border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                        onClick = { vm.setLibSource(k) },
+                    ) {
+                        Text(
+                            I18n.tr(state.lang, tk),
+                            color = if (sel) palette.accent else palette.textMuted,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             val statsText = if (state.scanningCount != null) I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
             else I18n.tr(state.lang, "lib_stats", "n" to state.libraryItems.size, "size" to MainViewModel.formatSize(state.totalLibraryBytes))
-            Text(statsText, color = palette.textMuted, fontSize = 12.sp)
+            Text(statsText, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (state.selectionMode) palette.accent else palette.card,
+                    border = BorderStroke(1.dp, if (state.selectionMode) palette.accent else palette.cardBorder),
+                    onClick = { vm.toggleSelectionMode() },
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Checklist,
+                            contentDescription = "Select",
+                            tint = if (state.selectionMode) Color.White else palette.textPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 Box {
                     Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = { addMenuOpen = true }) {
-                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                        Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("${I18n.tr(state.lang, "lib_add_menu")} ▾", color = palette.textPrimary, fontSize = 12.sp)
                         }
@@ -1657,8 +1903,8 @@ private fun LibraryTab(
                     }
                 }
                 Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = vm::refreshLibrary) {
-                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                    Row(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(I18n.tr(state.lang, "lib_refresh"), color = palette.textPrimary, fontSize = 12.sp)
                     }
@@ -1666,16 +1912,93 @@ private fun LibraryTab(
             }
         }
 
+        // Rich Playlists header (#5: 2x2 collage + Play All / Shuffle / Rename / Delete)
         if (state.libFilter == "playlists") {
             var newPlOpen by remember { mutableStateOf(false) }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 state.playlists.forEach { pl ->
                     ChoicePill(state.activePlaylistId == pl.id, pl.name, palette) { vm.setActivePlaylist(pl.id) }
                 }
-                OutlinedButton(onClick = { newPlOpen = true }, border = BorderStroke(1.dp, palette.accent), shape = RoundedCornerShape(9.dp)) {
+                OutlinedButton(onClick = { newPlOpen = true }, border = BorderStroke(1.dp, palette.accent), shape = RoundedCornerShape(9.dp), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                     Text(I18n.tr(state.lang, "pl_new"), color = palette.accent, fontSize = 11.5.sp)
                 }
             }
+
+            val activePl = state.playlists.firstOrNull { it.id == state.activePlaylistId }
+            if (activePl != null) {
+                val collageThumbs = state.libraryItems.mapNotNull { it.thumbPath?.takeIf { p -> File(p).exists() } }.distinct().take(4)
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // 2x2 artwork collage
+                        Box(
+                            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(palette.inputBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                collageThumbs.size >= 4 -> {
+                                    Column(Modifier.fillMaxSize()) {
+                                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                                            AsyncImage(model = File(collageThumbs[0]), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                                            AsyncImage(model = File(collageThumbs[1]), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                                        }
+                                        Row(Modifier.weight(1f).fillMaxWidth()) {
+                                            AsyncImage(model = File(collageThumbs[2]), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                                            AsyncImage(model = File(collageThumbs[3]), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.weight(1f).fillMaxSize())
+                                        }
+                                    }
+                                }
+                                collageThumbs.isNotEmpty() -> {
+                                    AsyncImage(model = File(collageThumbs.first()), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                                else -> Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = palette.accent, modifier = Modifier.size(28.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(activePl.name, color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { renamePlTarget = activePl }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Edit, contentDescription = I18n.tr(state.lang, "pl_rename"), tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { deletePlTarget = activePl }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = I18n.tr(state.lang, "pl_delete"), tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = palette.accent,
+                                    onClick = { vm.playPlaylist(activePl.id, shuffle = false) },
+                                ) {
+                                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(I18n.tr(state.lang, "pl_play_all"), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = palette.inputBg,
+                                    border = BorderStroke(1.dp, palette.cardBorder),
+                                    onClick = { vm.playPlaylist(activePl.id, shuffle = true) },
+                                ) {
+                                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Shuffle, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(I18n.tr(state.lang, "pl_shuffle"), color = palette.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (newPlOpen) {
                 var nm by remember { mutableStateOf("") }
                 AlertDialog(
@@ -1686,6 +2009,54 @@ private fun LibraryTab(
                     confirmButton = { Button(onClick = { vm.createPlaylist(nm); newPlOpen = false }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) { Text("OK", color = Color.White) } },
                 )
             }
+        }
+
+        renamePlTarget?.let { targetPl ->
+            var nm by remember(targetPl.id) { mutableStateOf(targetPl.name) }
+            AlertDialog(
+                onDismissRequest = { renamePlTarget = null },
+                containerColor = palette.card,
+                title = { Text(I18n.tr(state.lang, "pl_rename"), color = palette.textPrimary) },
+                text = { OutlinedTextField(value = nm, onValueChange = { nm = it }, singleLine = true) },
+                confirmButton = { Button(onClick = { vm.renamePlaylist(targetPl.id, nm); renamePlTarget = null }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) { Text("OK", color = Color.White) } },
+                dismissButton = { TextButton(onClick = { renamePlTarget = null }) { Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted) } },
+            )
+        }
+
+        deletePlTarget?.let { targetPl ->
+            AlertDialog(
+                onDismissRequest = { deletePlTarget = null },
+                containerColor = palette.card,
+                title = { Text(I18n.tr(state.lang, "pl_delete"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                text = { Text(targetPl.name, color = palette.textMuted) },
+                confirmButton = { Button(onClick = { vm.deletePlaylist(targetPl.id); deletePlTarget = null }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) { Text(I18n.tr(state.lang, "menu_delete"), color = Color.White) } },
+                dismissButton = { TextButton(onClick = { deletePlTarget = null }) { Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted) } },
+            )
+        }
+
+        if (batchDelOpen) {
+            AlertDialog(
+                onDismissRequest = { batchDelOpen = false },
+                containerColor = palette.card,
+                titleContentColor = palette.textPrimary,
+                textContentColor = palette.textMuted,
+                title = { Text(I18n.tr(state.lang, "del_title"), fontWeight = FontWeight.Bold) },
+                text = { Text(I18n.tr(state.lang, "selected_count", "n" to state.selectedIds.size)) },
+                confirmButton = {
+                    Button(
+                        onClick = { batchDelOpen = false; vm.batchDelete(deleteFromDevice = true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                    ) { Text(I18n.tr(state.lang, "del_from_disk"), color = Color.White) }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(onClick = { batchDelOpen = false }) { Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted) }
+                        OutlinedButton(onClick = { batchDelOpen = false; vm.batchDelete(deleteFromDevice = false) }, border = BorderStroke(1.dp, palette.cardBorder)) {
+                            Text(I18n.tr(state.lang, "del_from_list"), color = palette.textPrimary)
+                        }
+                    }
+                },
+            )
         }
 
         if (state.libraryItems.isEmpty()) {
@@ -1710,18 +2081,29 @@ private fun LibraryTab(
                     }
                 }
             }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp), modifier = Modifier.fillMaxSize()) {
-                items(state.libraryItems, key = { it.id }) { item ->
+        } else if (state.libLayout == "grid") {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                gridItems(state.libraryItems, key = { it.id }) { item ->
                     val isCurrent = state.currentPlayerItem?.id == item.id
-                    LibraryCard(
+                    LibraryGridCard(
                         item = item,
                         lang = state.lang,
                         palette = palette,
                         playlists = state.playlists,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && state.isPlaying,
+                        selectionMode = state.selectionMode,
+                        selected = item.id in state.selectedIds,
+                        onToggleSelect = { vm.toggleSelectItem(item.id) },
                         onPlay = { vm.playItem(item) },
+                        onPlayNext = { vm.playNext(item) },
+                        onAddToQueue = { vm.addToQueue(item) },
                         onRedownload = { vm.redownloadItem(item) },
                         onShare = { onShareItem(item) },
                         onOpenExternal = { onOpenExternal(item) },
@@ -1730,6 +2112,277 @@ private fun LibraryTab(
                         onEditTags = { vm.openTagEditor(item) },
                         onDelete = { vm.askRemoveItem(item) },
                     )
+                }
+            }
+        } else {
+            val isCompact = state.libLayout == "compact"
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 8.dp),
+                contentPadding = PaddingValues(bottom = 12.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(state.libraryItems, key = { it.id }) { item ->
+                    val isCurrent = state.currentPlayerItem?.id == item.id
+                    val isDragged = draggingId == item.id
+                    val dragMod = Modifier
+                        .zIndex(if (isDragged) 10f else 0f)
+                        .graphicsLayer {
+                            if (isDragged) {
+                                translationY = dragOffsetY
+                                scaleX = 1.02f
+                                scaleY = 1.02f
+                                shadowElevation = 14f
+                            }
+                        }
+                        .pointerInput(item.id, state.selectionMode) {
+                            if (state.selectionMode) return@pointerInput
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    draggingId = item.id
+                                    dragOffsetY = 0f
+                                },
+                                onDragEnd = {
+                                    draggingId = null
+                                    dragOffsetY = 0f
+                                },
+                                onDragCancel = {
+                                    draggingId = null
+                                    dragOffsetY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragOffsetY += dragAmount.y
+                                    val curItems = latestItems
+                                    val curIdx = curItems.indexOfFirst { it.id == item.id }
+                                    if (curIdx < 0) return@detectDragGesturesAfterLongPress
+                                    val visInfo = listState.layoutInfo.visibleItemsInfo
+                                    val draggedInfo = visInfo.firstOrNull { it.key == item.id } ?: return@detectDragGesturesAfterLongPress
+                                    val draggedCenter = draggedInfo.offset + draggedInfo.size / 2f + dragOffsetY
+                                    if (dragOffsetY > 0f && curIdx < curItems.lastIndex) {
+                                        val nextId = curItems[curIdx + 1].id
+                                        val nextInfo = visInfo.firstOrNull { it.key == nextId }
+                                        if (nextInfo != null && draggedCenter > nextInfo.offset + nextInfo.size / 2f) {
+                                            vm.reorderLibraryItem(item.id, nextId)
+                                            dragOffsetY -= (nextInfo.offset - draggedInfo.offset).toFloat()
+                                        }
+                                    } else if (dragOffsetY < 0f && curIdx > 0) {
+                                        val prevId = curItems[curIdx - 1].id
+                                        val prevInfo = visInfo.firstOrNull { it.key == prevId }
+                                        if (prevInfo != null && draggedCenter < prevInfo.offset + prevInfo.size / 2f) {
+                                            vm.reorderLibraryItem(item.id, prevId)
+                                            dragOffsetY -= (prevInfo.offset - draggedInfo.offset).toFloat()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    Box(modifier = dragMod) {
+                        LibraryCard(
+                            item = item,
+                            lang = state.lang,
+                            palette = palette,
+                            playlists = state.playlists,
+                            compact = isCompact,
+                            isDragged = isDragged,
+                            isCurrent = isCurrent,
+                            isPlaying = isCurrent && state.isPlaying,
+                            selectionMode = state.selectionMode,
+                            selected = item.id in state.selectedIds,
+                            onToggleSelect = { vm.toggleSelectItem(item.id) },
+                            onPlay = { vm.playItem(item) },
+                            onPlayNext = { vm.playNext(item) },
+                            onAddToQueue = { vm.addToQueue(item) },
+                            onRedownload = { vm.redownloadItem(item) },
+                            onShare = { onShareItem(item) },
+                            onOpenExternal = { onOpenExternal(item) },
+                            onToggleFavorite = { vm.toggleFavorite(item) },
+                            onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
+                            onEditTags = { vm.openTagEditor(item) },
+                            onDelete = { vm.askRemoveItem(item) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryItemOverflowMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    item: MediaItem,
+    lang: String,
+    palette: AppPalette,
+    playlists: List<UserPlaylist>,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTogglePlaylist: (String) -> Unit,
+    onEditTags: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = palette.card) {
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "play_next"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.Default.QueuePlayNext, contentDescription = null, tint = palette.accent) },
+            onClick = { onDismiss(); onPlayNext() },
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "add_to_player_queue"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null, tint = palette.textMuted) },
+            onClick = { onDismiss(); onAddToQueue() },
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "fav_toggle"), color = palette.textPrimary) },
+            leadingIcon = { Icon(if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = null, tint = if (item.favorite) palette.accent else palette.textMuted) },
+            onClick = { onDismiss(); onToggleFavorite() }
+        )
+        playlists.take(5).forEach { pl ->
+            val inside = item.id in pl.itemIds
+            DropdownMenuItem(
+                text = { Text("${if (inside) "✓ " else ""}${pl.name}", color = palette.textPrimary) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = palette.textMuted) },
+                onClick = { onDismiss(); onTogglePlaylist(pl.id) }
+            )
+        }
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "edit_tags"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = palette.textMuted) },
+            onClick = { onDismiss(); onEditTags() }
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "share"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = palette.textMuted) },
+            onClick = { onDismiss(); onShare() }
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "open_ext"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = palette.textMuted) },
+            onClick = { onDismiss(); onOpenExternal() }
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "menu_delete"), color = Color(0xFFFF6B6B)) },
+            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF6B6B)) },
+            onClick = { onDismiss(); onDelete() }
+        )
+    }
+}
+
+@Composable
+private fun LibraryGridCard(
+    item: MediaItem,
+    lang: String,
+    palette: AppPalette,
+    playlists: List<UserPlaylist>,
+    isCurrent: Boolean,
+    isPlaying: Boolean,
+    selectionMode: Boolean,
+    selected: Boolean,
+    onToggleSelect: () -> Unit,
+    onPlay: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onRedownload: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTogglePlaylist: (String) -> Unit,
+    onEditTags: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.card,
+        border = BorderStroke(if (selected || isCurrent) 1.5.dp else 1.dp, if (selected || isCurrent) palette.accent else palette.cardBorder),
+        onClick = {
+            if (selectionMode) onToggleSelect()
+            else if (item.exists) onPlay()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Box(
+                modifier = Modifier.fillMaxWidth().aspectRatio(1.35f).background(Color(0xFF121216)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (item.thumbPath != null && File(item.thumbPath).exists()) {
+                    AsyncImage(model = File(item.thumbPath), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } else {
+                    Icon(if (item.kind == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(34.dp))
+                }
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                        contentDescription = null,
+                        tint = if (selected) palette.accent else Color.White,
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp),
+                    )
+                }
+                if (item.durationSec > 0L) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(MainViewModel.formatDuration(item.durationSec), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (isCurrent) {
+                    Surface(
+                        shape = CircleShape,
+                        color = palette.accent,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).size(28.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+            Row(modifier = Modifier.padding(start = 9.dp, end = 2.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.title, color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val sub = if (!item.exists) I18n.tr(lang, "lib_missing")
+                    else listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    Text(sub, color = if (!item.exists) Color(0xFFFF6B6B) else palette.textMuted, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!selectionMode) {
+                    if (item.exists) {
+                        Box {
+                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = palette.textMuted, modifier = Modifier.size(17.dp))
+                            }
+                            LibraryItemOverflowMenu(
+                                expanded = menuOpen,
+                                onDismiss = { menuOpen = false },
+                                item = item,
+                                lang = lang,
+                                palette = palette,
+                                playlists = playlists,
+                                onPlayNext = onPlayNext,
+                                onAddToQueue = onAddToQueue,
+                                onToggleFavorite = onToggleFavorite,
+                                onTogglePlaylist = onTogglePlaylist,
+                                onEditTags = onEditTags,
+                                onShare = onShare,
+                                onOpenExternal = onOpenExternal,
+                                onDelete = onDelete,
+                            )
+                        }
+                    } else if (item.sourceUrl != null) {
+                        IconButton(onClick = onRedownload, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Download, contentDescription = null, tint = palette.accent, modifier = Modifier.size(17.dp))
+                        }
+                    }
                 }
             }
         }
@@ -1742,9 +2395,16 @@ private fun LibraryCard(
     lang: String,
     palette: AppPalette,
     playlists: List<UserPlaylist>,
+    compact: Boolean = false,
+    isDragged: Boolean = false,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
     onPlay: () -> Unit,
+    onPlayNext: () -> Unit = {},
+    onAddToQueue: () -> Unit = {},
     onRedownload: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
@@ -1754,15 +2414,35 @@ private fun LibraryCard(
     onDelete: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(if (compact) 11.dp else 13.dp),
         color = palette.card,
-        border = BorderStroke(1.dp, if (isCurrent) palette.accent else palette.cardBorder),
-        onClick = { if (item.exists) onPlay() },
+        border = BorderStroke(
+            width = if (isDragged || isCurrent || selected) 1.5.dp else 1.dp,
+            color = if (isDragged || isCurrent || selected) palette.accent else palette.cardBorder,
+        ),
+        onClick = {
+            if (selectionMode) onToggleSelect()
+            else if (item.exists) onPlay()
+        },
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectionMode) {
+                Icon(
+                    imageVector = if (selected) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    tint = if (selected) palette.accent else palette.textMuted,
+                    modifier = Modifier.padding(end = 8.dp).size(22.dp),
+                )
+            }
             Box(
-                modifier = Modifier.size(width = 104.dp, height = 59.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF121216)),
+                modifier = Modifier
+                    .size(width = if (compact) 48.dp else 104.dp, height = if (compact) 48.dp else 59.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF121216)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (item.thumbPath != null && File(item.thumbPath).exists()) {
@@ -1770,7 +2450,7 @@ private fun LibraryCard(
                 } else {
                     Icon(if (item.kind == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted)
                 }
-                if (item.durationSec > 0L) {
+                if (!compact && item.durationSec > 0L) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
@@ -1793,80 +2473,71 @@ private fun LibraryCard(
             Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.title, color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
+                Text(
+                    item.title,
+                    color = palette.textPrimary,
+                    fontSize = if (compact) 13.sp else 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(if (compact) 1.dp else 3.dp))
                 val sub = if (!item.exists) I18n.tr(lang, "lib_missing")
                 else listOfNotNull(
                     item.channel.takeIf { it.isNotBlank() },
+                    if (compact && item.durationSec > 0L) MainViewModel.formatDuration(item.durationSec) else null,
                     item.ext.takeIf { it.isNotBlank() },
-                    item.resolution.takeIf { it.isNotBlank() },
-                    MainViewModel.formatSize(item.sizeBytes),
+                    if (!compact) item.resolution.takeIf { it.isNotBlank() } else null,
+                    if (!compact) MainViewModel.formatSize(item.sizeBytes) else null,
                 ).joinToString(" · ")
-                Text(sub, color = if (!item.exists) Color(0xFFFF6B6B) else palette.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, color = if (!item.exists) Color(0xFFFF6B6B) else palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             Spacer(Modifier.width(6.dp))
 
-            if (item.exists) {
-                var menuOpen by remember { mutableStateOf(false) }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (isCurrent) palette.accent else palette.inputBg,
-                    onClick = onPlay,
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play", tint = if (isCurrent) Color.White else palette.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-                Box {
-                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = palette.textMuted, modifier = Modifier.size(20.dp))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = palette.card) {
-                        DropdownMenuItem(
-                            text = { Text(I18n.tr(lang, "fav_toggle"), color = palette.textPrimary) },
-                            leadingIcon = { Icon(if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = null, tint = if (item.favorite) palette.accent else palette.textMuted) },
-                            onClick = { menuOpen = false; onToggleFavorite() }
-                        )
-                        playlists.take(4).forEach { pl ->
-                            val inside = item.id in pl.itemIds
-                            DropdownMenuItem(
-                                text = { Text("${if (inside) "✓ " else ""}${pl.name}", color = palette.textPrimary) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = palette.textMuted) },
-                                onClick = { menuOpen = false; onTogglePlaylist(pl.id) }
-                            )
+            if (!selectionMode) {
+                if (item.exists) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (isCurrent) palette.accent else palette.inputBg,
+                        onClick = onPlay,
+                        modifier = Modifier.size(if (compact) 32.dp else 36.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play", tint = if (isCurrent) Color.White else palette.textPrimary, modifier = Modifier.size(if (compact) 18.dp else 20.dp))
                         }
-                        DropdownMenuItem(
-                            text = { Text(I18n.tr(lang, "edit_tags"), color = palette.textPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = palette.textMuted) },
-                            onClick = { menuOpen = false; onEditTags() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(I18n.tr(lang, "share"), color = palette.textPrimary) },
-                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = palette.textMuted) },
-                            onClick = { menuOpen = false; onShare() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(I18n.tr(lang, "open_ext"), color = palette.textPrimary) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = palette.textMuted) },
-                            onClick = { menuOpen = false; onOpenExternal() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(I18n.tr(lang, "menu_delete"), color = Color(0xFFFF6B6B)) },
-                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF6B6B)) },
-                            onClick = { menuOpen = false; onDelete() }
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More", tint = palette.textMuted, modifier = Modifier.size(19.dp))
+                        }
+                        LibraryItemOverflowMenu(
+                            expanded = menuOpen,
+                            onDismiss = { menuOpen = false },
+                            item = item,
+                            lang = lang,
+                            palette = palette,
+                            playlists = playlists,
+                            onPlayNext = onPlayNext,
+                            onAddToQueue = onAddToQueue,
+                            onToggleFavorite = onToggleFavorite,
+                            onTogglePlaylist = onTogglePlaylist,
+                            onEditTags = onEditTags,
+                            onShare = onShare,
+                            onOpenExternal = onOpenExternal,
+                            onDelete = onDelete,
                         )
                     }
-                }
-            } else {
-                if (item.sourceUrl != null) {
-                    TextButton(onClick = onRedownload) {
-                        Text(I18n.tr(lang, "lib_redownload"), color = palette.accent, fontSize = 12.sp)
+                } else {
+                    if (item.sourceUrl != null) {
+                        TextButton(onClick = onRedownload) {
+                            Text(I18n.tr(lang, "lib_redownload"), color = palette.accent, fontSize = 12.sp)
+                        }
                     }
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -1885,8 +2556,14 @@ private fun InlineMiniPlayer(
     onClose: () -> Unit,
 ) {
     val item = state.currentPlayerItem ?: return
+    val density = LocalDensity.current
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    var rawSwipeX by remember { mutableFloatStateOf(0f) }
+    val animSwipeX by animateFloatAsState(rawSwipeX, tween(140), label = "miniSwipe")
+    val curOnPrev by rememberUpdatedState(onPrev)
+    val curOnNext by rememberUpdatedState(onNext)
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
     val fraction = if (dragging) dragFraction else (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
@@ -1899,8 +2576,29 @@ private fun InlineMiniPlayer(
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { translationX = animSwipeX * 0.45f }
+                    .pointerInput(item.id) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { rawSwipeX = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                rawSwipeX = (rawSwipeX + dragAmount).coerceIn(-160f, 160f)
+                            },
+                            onDragEnd = {
+                                val dx = rawSwipeX
+                                rawSwipeX = 0f
+                                if (dx < -swipeThresholdPx) curOnNext()
+                                else if (dx > swipeThresholdPx) curOnPrev()
+                            },
+                            onDragCancel = { rawSwipeX = 0f },
+                        )
+                    },
+            ) {
                 Box(
                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF111115)).clickable { onExpand() },
                     contentAlignment = Alignment.Center,
@@ -1912,7 +2610,8 @@ private fun InlineMiniPlayer(
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f).clickable { onExpand() }) {
+                // Center tap = Pause / Resume; swipe left/right = Next / Prev
+                Column(modifier = Modifier.weight(1f).clickable { onTogglePlayPause() }) {
                     Text(item.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "), color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -1936,12 +2635,15 @@ private fun InlineMiniPlayer(
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                 Text(MainViewModel.formatDuration(curSec), color = palette.textMuted, fontSize = 11.sp)
-                Slider(
-                    value = fraction,
-                    onValueChange = { v -> dragging = true; dragFraction = v },
-                    onValueChangeFinished = { val target = (dragFraction * totalMs).toLong(); dragging = false; onSeekTo(target) },
-                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent, inactiveTrackColor = palette.cardBorder),
+                SleekSeekBar(
+                    fraction = fraction,
+                    accent = palette.accent,
+                    inactiveColor = palette.cardBorder,
+                    trackHeight = 4.5.dp,
+                    thumbRadius = 6.dp,
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(26.dp),
+                    onScrub = { v -> dragging = true; dragFraction = v },
+                    onScrubFinished = { v -> val target = (v * totalMs).toLong(); dragging = false; onSeekTo(target) },
                 )
                 Text(MainViewModel.formatDuration(totSec), color = palette.textMuted, fontSize = 11.sp)
             }

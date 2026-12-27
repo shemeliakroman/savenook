@@ -19,7 +19,8 @@ data class LyricsResult(
 
 object LyricsRepo {
     private val LRC_TIME_RE = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
-    private const val UA = "SaveNook/3.0.0 (https://github.com/shemeliakroman/savenook)"
+    private val TOPIC_SUFFIX_RE = Regex("\\s*(?:-|–|—)?\\s*topic$", RegexOption.IGNORE_CASE)
+    private const val UA = "SaveNook/3.1.0 (https://github.com/shemeliakroman/savenook)"
 
     fun parseLrc(raw: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
@@ -69,9 +70,12 @@ object LyricsRepo {
 
         var title = PlatformResolver.stripTitleJunk(item.title)
         var artist = PlatformResolver.stripTitleJunk(item.channel)
+            .replace(TOPIC_SUFFIX_RE, "")
+            .replace(Regex("\\s*VEVO$", RegexOption.IGNORE_CASE), "")
+            .trim()
         if (" - " in title && (artist.isBlank() || artist.equals("YouTube", ignoreCase = true))) {
             val parts = title.split(" - ", limit = 2)
-            artist = parts[0].trim()
+            artist = parts[0].replace(TOPIC_SUFFIX_RE, "").trim()
             title = parts[1].trim()
         }
         if (title.isBlank()) return LyricsResult()

@@ -35,7 +35,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.1.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -571,7 +571,8 @@ class App(ctk.CTk):
         self._cur_platform = None
 
         # Library & inline player state (preserved across theme/language rebuilds)
-        self.active_tab = "download"
+        _st = self.s.get("start_tab", "download")
+        self.active_tab = _st if _st in ("download", "library") else "download"
         self.lib_filter = "all"
         self.lib_sort = "newest"
         self.lib_query = ""
@@ -2164,6 +2165,24 @@ class App(ctk.CTk):
             text_color=TEXT, dropdown_text_color=TEXT,
             font=self._font(12), command=lambda name: (dlg.destroy(), self._rebuild_lang(lmap.get(name, "auto"))),
         ).pack(fill="x", padx=12)
+
+        ctk.CTkLabel(t_app, text=t("start_tab_label"), font=self._font(13, "bold"), text_color=TEXT).pack(anchor="w", padx=12, pady=(14, 6))
+        st_row = ctk.CTkFrame(t_app, fg_color="transparent")
+        st_row.pack(fill="x", padx=12, pady=(0, 8))
+        cur_st = self.s.get("start_tab", "download")
+        def _set_start_tab(_tab):
+            self.s["start_tab"] = _tab
+            save_settings(self.s)
+            dlg.destroy()
+            self._open_settings()
+        for _tid, _tk in (("download", "tab_download"), ("library", "tab_library")):
+            _sel = cur_st == _tid
+            ctk.CTkButton(
+                st_row, text=t(_tk), width=140, height=32, corner_radius=8,
+                fg_color=ACCENT if _sel else CARD2, hover_color=ACCENT_HOVER if _sel else HOVER,
+                text_color="#ffffff" if _sel else TEXT, font=self._font(12, "bold" if _sel else "normal"),
+                command=lambda _v=_tid: _set_start_tab(_v),
+            ).pack(side="left", padx=(0, 8))
 
         # --- Downloads tab
         sb_sw = ctk.CTkSwitch(

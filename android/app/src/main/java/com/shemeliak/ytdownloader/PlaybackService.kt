@@ -1,5 +1,6 @@
 package com.shemeliak.ytdownloader
 
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
@@ -86,9 +87,18 @@ class PlaybackService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Restore persisted EQ & Bass Boost even when PlaybackService starts cold
+        runCatching {
+            val prefs = getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
+            val bands = (prefs.getString("eq_bands", "0,0,0,0,0") ?: "0,0,0,0,0")
+                .split(",").mapNotNull { it.trim().toIntOrNull() }
+                .let { if (it.size == 5) it.toIntArray() else intArrayOf(0, 0, 0, 0, 0) }
+            val bass = prefs.getInt("bass_boost", 0)
+            AudioFxController.apply(bands, bass)
+        }
         val attrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
         val player = ExoPlayer.Builder(this)

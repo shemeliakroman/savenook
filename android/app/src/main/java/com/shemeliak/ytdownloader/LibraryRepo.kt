@@ -92,6 +92,7 @@ class LibraryRepo private constructor(private val context: Context) {
     private val playlists = mutableListOf<UserPlaylist>()
     private val syncedPlaylists = mutableListOf<SyncedPlaylist>()
     private val history = mutableListOf<HistoryEntry>()
+    private val customOrder = mutableListOf<String>()
     private var downloadsTotal = 0
     private var listenSeconds = 0L
     private val channelPlays = mutableMapOf<String, Long>()
@@ -166,6 +167,7 @@ class LibraryRepo private constructor(private val context: Context) {
             playlists.clear()
             syncedPlaylists.clear()
             history.clear()
+            customOrder.clear()
             channelPlays.clear()
             downloadsTotal = 0
             listenSeconds = 0L
@@ -247,6 +249,10 @@ class LibraryRepo private constructor(private val context: Context) {
                         )
                     )
                 }
+                val cArr = root.optJSONArray("customOrder") ?: JSONArray()
+                for (i in 0 until cArr.length()) {
+                    cArr.optString(i)?.takeIf { it.isNotBlank() }?.let { customOrder.add(it) }
+                }
                 root.optJSONObject("stats")?.let { st ->
                     downloadsTotal = st.optInt("downloadsTotal", 0)
                     listenSeconds = st.optLong("listenSeconds", 0L)
@@ -322,6 +328,7 @@ class LibraryRepo private constructor(private val context: Context) {
                 })
             }
             root.put("history", hArr)
+            root.put("customOrder", JSONArray(customOrder))
             root.put("stats", JSONObject().apply {
                 put("downloadsTotal", downloadsTotal)
                 put("listenSeconds", listenSeconds)
@@ -366,17 +373,22 @@ class LibraryRepo private constructor(private val context: Context) {
         query: String = "",
         sort: String = "newest",
         playlistId: String? = null,
+        sourceFilter: String = "all",
     ): List<MediaItem> {
         val q = query.trim().lowercase(Locale.ROOT)
-        val (snap, plSet) = synchronized(lock) {
+        val (snap, plSet, orderMap) = synchronized(lock) {
             val set = if (playlistId != null) playlists.firstOrNull { it.id == playlistId }?.itemIds?.toSet() ?: emptySet() else null
-            items.toList() to set
+            val oMap = HashMap<String, Int>(customOrder.size)
+            customOrder.forEachIndexed { idx, id -> oMap[id] = idx }
+            Triple(items.toList(), set, oMap)
         }
         val filtered = snap.mapNotNull { raw ->
             if (plSet != null && raw.id !in plSet) return@mapNotNull null
             if (filter == "video" && raw.kind != "video") return@mapNotNull null
             if (filter == "audio" && raw.kind != "audio") return@mapNotNull null
             if (filter == "favorites" && !raw.favorite) return@mapNotNull null
+            if (sourceFilter == "downloaded" && raw.platform == "device") return@mapNotNull null
+            if (sourceFilter == "device" && raw.platform != "device") return@mapNotNull null
             if (q.isNotEmpty()) {
                 val hay = "${raw.title} ${raw.channel} ${raw.ext} ${raw.displayName}".lowercase(Locale.ROOT)
                 if (!hay.contains(q)) return@mapNotNull null
@@ -387,7 +399,88 @@ class LibraryRepo private constructor(private val context: Context) {
             "oldest" -> filtered.sortedBy { it.addedAt }
             "name" -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
             "size" -> filtered.sortedByDescending { it.sizeBytes }
+            "custom" -> filtered.sortedWith(
+                compareBy<MediaItem> { orderMap[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.addedAt }
+            )
             else -> filtered.sortedByDescending { it.addedAt }
+        }
+    }
+
+    fun hasDeviceItems(): Boolean = synchronized(lock) { items.any { it.platform == "device" } }
+
+    fun reorderItems(fromId: String, toId: String, visibleIds: List<String>) = synchronized(lock) {
+        if (fromId == toId) return@synchronized
+        // Seed customOrder from current visible order + remaining items so reordering feels natural
+        val known = customOrder.toHashSet()
+        for (vid in visibleIds) {
+            if (known.add(vid)) customOrder.add(vid)
+        }
+        for (it in items) {
+            if (known.add(it.id)) customOrder.add(it.id)
+        }
+        // Align visible items in customOrder to match visibleIds order before applying swap/move
+        val visSet = visibleIds.toSet()
+        val visPositions = mutableListOf<Int>()
+        customOrder.forEachIndexed { idx, id -> if (id in visSet) visPositions.add(idx) }
+        val reorderedVis = visibleIds.toMutableList()
+        val fromIdx = reorderedVis.indexOf(fromId)
+        val toIdx = reorderedVis.indexOf(toId)
+        if (fromIdx < 0 || toIdx < 0) return@synchronized
+        val moved = reorderedVis.removeAt(fromIdx)
+        reorderedVis.add(toIdx, moved)
+        if (visPositions.size == reorderedVis.size) {
+            for (i in visPositions.indices) {
+                customOrder[visPositions[i]] = reorderedVis[i]
+            }
+        }
+        saveLocked()
+    }
+
+    fun setFavoriteBatch(itemIds: Collection<String>, favorite: Boolean) = synchronized(lock) {
+        if (itemIds.isEmpty()) return@synchronized
+        val idSet = itemIds.toSet()
+        var changed = false
+        for (i in items.indices) {
+            if (items[i].id in idSet && items[i].favorite != favorite) {
+                items[i] = items[i].copy(favorite = favorite)
+                changed = true
+            }
+        }
+        if (changed) saveLocked()
+    }
+
+    fun addItemsToPlaylist(playlistId: String, itemIds: Collection<String>) = synchronized(lock) {
+        val idx = playlists.indexOfFirst { it.id == playlistId }
+        if (idx < 0 || itemIds.isEmpty()) return@synchronized
+        val cur = playlists[idx]
+        val nxt = cur.itemIds.toMutableList()
+        var changed = false
+        for (id in itemIds) {
+            if (id !in nxt) {
+                nxt.add(id)
+                changed = true
+            }
+        }
+        if (changed) {
+            playlists[idx] = cur.copy(itemIds = nxt)
+            saveLocked()
+        }
+    }
+
+    fun renamePlaylist(id: String, newName: String): Boolean = synchronized(lock) {
+        val clean = newName.trim().take(60)
+        if (clean.isBlank()) return@synchronized false
+        val idx = playlists.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized false
+        playlists[idx] = playlists[idx].copy(name = clean)
+        saveLocked()
+        true
+    }
+
+    fun removeItemsBatch(itemIds: Collection<String>, deleteFromDevice: Boolean) {
+        for (id in itemIds) {
+            removeItem(id, deleteFromDevice)
         }
     }
 

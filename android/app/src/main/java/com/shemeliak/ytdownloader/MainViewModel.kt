@@ -72,6 +72,13 @@ data class UiState(
     val settingsOpen: Boolean = false,
     val cacheSizeBytes: Long = 0L,
     val activeTab: Int = 0,
+    val startTab: Int = 0,
+    val libLayout: String = "normal", // compact | normal | grid
+    val libSource: String = "all", // all | downloaded | device
+    val hasDeviceItems: Boolean = false,
+    val selectionMode: Boolean = false,
+    val selectedIds: Set<String> = emptySet(),
+    val toastMessage: String? = null,
     val urlText: String = "",
     val detectedUrls: List<String> = emptyList(),
     val previewLoading: Boolean = false,
@@ -144,10 +151,17 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         ?: I18n.LANG_AUTO
     private val initialLang = if (initialLangPref == I18n.LANG_AUTO) I18n.detectLang() else initialLangPref
 
+    private val initialStartTab = prefs.getInt("start_tab", 0).coerceIn(0, 1)
+    private val initialLibSort = prefs.getString("lib_sort", "newest") ?: "newest"
+
     private val _ui = MutableStateFlow(
         UiState(
             langPref = initialLangPref,
             lang = initialLang,
+            activeTab = initialStartTab,
+            startTab = initialStartTab,
+            libLayout = prefs.getString("lib_layout", "normal") ?: "normal",
+            libSort = initialLibSort,
             themeId = prefs.getString("theme", "dark") ?: "dark",
             iconId = prefs.getString("icon", "classic") ?: "classic",
             wifiOnly = prefs.getBoolean("wifi_only", false),
@@ -199,43 +213,88 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         reloadLibraryState()
     }
 
+    private fun canResumeItem(item: MediaItem): Boolean =
+        item.kind == "video" || item.durationSec >= 900L
+
+    private fun toExoRepeatMode(mode: String): Int = when (mode) {
+        "one" -> Player.REPEAT_MODE_ONE
+        "all" -> Player.REPEAT_MODE_ALL
+        else -> Player.REPEAT_MODE_OFF
+    }
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val p = mediaController ?: return
+            val cur = _ui.value.currentPlayerItem
+            val sameTrack = cur != null && p.currentMediaItem?.mediaId == cur.id
             _ui.update {
                 it.copy(
                     isPlaying = isPlaying,
-                    positionMs = p.currentPosition.coerceAtLeast(0L),
+                    positionMs = if (sameTrack) p.currentPosition.coerceAtLeast(0L) else it.positionMs,
                 )
             }
             if (!isPlaying) saveCurrentPosition()
         }
 
+        override fun onMediaItemTransition(mediaItem: ExoMediaItem?, reason: Int) {
+            val p = mediaController ?: return
+            val newId = mediaItem?.mediaId ?: return
+            val s = _ui.value
+
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                if (s.sleepEndTrack) {
+                    _ui.update { it.copy(sleepEndTrack = false) }
+                    p.pause()
+                    p.seekTo(0L)
+                } else if (!s.autoNext && s.repeatMode == "off") {
+                    p.pause()
+                    p.seekTo(0L)
+                }
+            }
+
+            val matched = s.playerQueue.firstOrNull { it.id == newId } ?: libraryRepo.get(newId) ?: return
+            if (matched.id != s.currentPlayerItem?.id) {
+                lastSavedPosMs = 0L
+                crossfadeTriggeredFor = null
+                val dur = p.duration.takeIf { it > 0L } ?: (matched.durationSec * 1000L)
+                _ui.update {
+                    it.copy(
+                        currentPlayerItem = matched,
+                        positionMs = 0L,
+                        durationMs = dur,
+                        lyricsResult = LyricsResult(),
+                    )
+                }
+                if (matched.kind == "audio" && s.autoLyrics) {
+                    loadLyricsForCurrent(force = false)
+                }
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             val p = mediaController ?: return
-            val dur = p.duration.takeIf { it > 0L }
-                ?: (_ui.value.currentPlayerItem?.durationSec?.times(1000L) ?: 0L)
+            val cur = _ui.value.currentPlayerItem
+            val sameTrack = cur != null && p.currentMediaItem?.mediaId == cur.id
+            val dur = if (sameTrack) {
+                p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
+            } else {
+                cur?.durationSec?.times(1000L) ?: 0L
+            }
             _ui.update { it.copy(durationMs = dur) }
             if (playbackState == Player.STATE_ENDED) {
-                _ui.value.currentPlayerItem?.let { item ->
-                    viewModelScope.launch(Dispatchers.IO) {
-                        libraryRepo.updatePosition(item.id, 0L, dur)
-                        reloadLibraryState()
+                cur?.let { item ->
+                    if (canResumeItem(item)) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            libraryRepo.updatePosition(item.id, 0L, dur)
+                            reloadLibraryState()
+                        }
                     }
                 }
                 if (_ui.value.sleepEndTrack) {
                     _ui.update { it.copy(sleepEndTrack = false) }
-                    p.pause(); p.seekTo(0L); return
                 }
-                if (_ui.value.repeatMode == "one") {
-                    p.seekTo(0L); p.play(); return
-                }
-                if (_ui.value.autoNext) {
-                    stepQueue(1, fromAutoNext = true)
-                } else {
-                    p.pause()
-                    p.seekTo(0L)
-                }
+                p.pause()
+                p.seekTo(0L)
             }
         }
 
@@ -255,6 +314,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         DownloadManager.ensureInit(app, libraryRepo)
+        // Apply persisted EQ & Bass Boost immediately on startup
+        AudioFxController.apply(_ui.value.eqBands.toIntArray(), _ui.value.bassBoost)
         connectMediaSession()
 
         viewModelScope.launch {
@@ -288,10 +349,15 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 val p = mediaController
                 val cur = _ui.value.currentPlayerItem
                 if (p != null && cur != null && p.isPlaying) {
+                    // Guard against IPC race where ExoPlayer still reports previous track's position
+                    if (p.currentMediaItem?.mediaId != cur.id) {
+                        delay(120L)
+                        continue
+                    }
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
                     _ui.update { it.copy(positionMs = pos, durationMs = dur) }
-                    if (_ui.value.resumeEnabled && dur >= 60_000L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
+                    if (_ui.value.resumeEnabled && canResumeItem(cur) && dur >= 60_000L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
                         lastSavedPosMs = pos
                         viewModelScope.launch(Dispatchers.IO) { libraryRepo.updatePosition(cur.id, pos, dur) }
                     }
@@ -353,7 +419,26 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val ctrl = future.get()
                     ctrl.addListener(playerListener)
+                    ctrl.shuffleModeEnabled = _ui.value.shuffle
+                    ctrl.repeatMode = toExoRepeatMode(_ui.value.repeatMode)
                     _playerFlow.value = ctrl
+                    // Re-sync mini-player if audio was already playing in background service
+                    val activeId = ctrl.currentMediaItem?.mediaId
+                    if (activeId != null && _ui.value.currentPlayerItem == null) {
+                        viewModelScope.launch(Dispatchers.IO) {
+                            val item = libraryRepo.get(activeId) ?: return@launch
+                            val q = buildQueueFor(item)
+                            _ui.update {
+                                it.copy(
+                                    currentPlayerItem = item,
+                                    isPlaying = ctrl.isPlaying,
+                                    positionMs = ctrl.currentPosition.coerceAtLeast(0L),
+                                    durationMs = ctrl.duration.takeIf { d -> d > 0L } ?: (item.durationSec * 1000L),
+                                    playerQueue = q,
+                                )
+                            }
+                        }
+                    }
                 }
             },
             ContextCompat.getMainExecutor(app),
@@ -363,7 +448,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private fun saveCurrentPosition() {
         val p = mediaController ?: return
         val cur = _ui.value.currentPlayerItem ?: return
-        if (!_ui.value.resumeEnabled) return
+        if (!_ui.value.resumeEnabled || !canResumeItem(cur)) return
+        if (p.currentMediaItem?.mediaId != cur.id) return
         val pos = p.currentPosition.coerceAtLeast(0L)
         val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
         lastSavedPosMs = pos
@@ -513,6 +599,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun toggleShuffle() {
         val next = !_ui.value.shuffle
         prefs.edit().putBoolean("shuffle", next).apply()
+        mediaController?.shuffleModeEnabled = next
         _ui.update { it.copy(shuffle = next) }
     }
 
@@ -523,6 +610,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             else -> "off"
         }
         prefs.edit().putString("repeat_mode", next).apply()
+        mediaController?.repeatMode = toExoRepeatMode(next)
         _ui.update { it.copy(repeatMode = next) }
     }
 
@@ -561,12 +649,60 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun renamePlaylist(id: String, name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (libraryRepo.renamePlaylist(id, name)) {
+                val pls = libraryRepo.listPlaylists()
+                _ui.update { it.copy(playlists = pls) }
+            }
+        }
+    }
+
+    fun deletePlaylist(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.deletePlaylist(id)
+            val pls = libraryRepo.listPlaylists()
+            _ui.update {
+                it.copy(
+                    playlists = pls,
+                    activePlaylistId = if (it.activePlaylistId == id) pls.firstOrNull()?.id else it.activePlaylistId,
+                )
+            }
+            reloadLibraryState()
+        }
+    }
+
+    fun playPlaylist(playlistId: String, shuffle: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val items = libraryRepo.listItems("all", "", _ui.value.libSort, playlistId).filter { it.exists }
+            if (items.isEmpty()) return@launch
+            val ordered = if (shuffle) items.shuffled() else items
+            viewModelScope.launch(Dispatchers.Main) {
+                if (shuffle != _ui.value.shuffle) {
+                    prefs.edit().putBoolean("shuffle", shuffle).apply()
+                    mediaController?.shuffleModeEnabled = shuffle
+                    _ui.update { it.copy(shuffle = shuffle) }
+                }
+                playItem(ordered.first(), forceFullScreen = false, overrideQueue = ordered)
+            }
+        }
+    }
+
     fun openTagEditor(item: MediaItem?) = _ui.update { it.copy(editTagTarget = item) }
 
     fun saveItemTags(id: String, title: String, channel: String) {
         _ui.update { it.copy(editTagTarget = null) }
         viewModelScope.launch(Dispatchers.IO) {
             libraryRepo.editItemMetadata(id, title, channel)
+            val updated = libraryRepo.get(id)
+            if (updated != null) {
+                _ui.update { cur ->
+                    cur.copy(
+                        currentPlayerItem = if (cur.currentPlayerItem?.id == id) updated else cur.currentPlayerItem,
+                        playerQueue = cur.playerQueue.map { if (it.id == id) updated else it },
+                    )
+                }
+            }
             reloadLibraryState()
         }
     }
@@ -967,8 +1103,31 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // Library operations
+    fun setStartTab(tab: Int) {
+        val v = tab.coerceIn(0, 1)
+        prefs.edit().putInt("start_tab", v).apply()
+        _ui.update { it.copy(startTab = v) }
+    }
+
+    fun setLibLayout(layout: String) {
+        if (layout !in setOf("compact", "normal", "grid")) return
+        prefs.edit().putString("lib_layout", layout).apply()
+        _ui.update { it.copy(libLayout = layout) }
+    }
+
+    fun setLibSource(source: String) {
+        if (source !in setOf("all", "downloaded", "device")) return
+        _ui.update { it.copy(libSource = source) }
+        reloadLibraryState()
+    }
+
+    fun consumeToast() = _ui.update { it.copy(toastMessage = null) }
+
     fun setLibFilter(filter: String) {
-        _ui.update { it.copy(libFilter = filter) }
+        _ui.update {
+            val nextPl = if (filter == "playlists" && it.activePlaylistId == null) it.playlists.firstOrNull()?.id else it.activePlaylistId
+            it.copy(libFilter = filter, activePlaylistId = nextPl)
+        }
         reloadLibraryState()
     }
 
@@ -978,8 +1137,89 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun setLibSort(sort: String) {
+        prefs.edit().putString("lib_sort", sort).apply()
         _ui.update { it.copy(libSort = sort) }
         reloadLibraryState()
+    }
+
+    fun reorderLibraryItem(fromId: String, toId: String) {
+        if (fromId == toId) return
+        val curList = _ui.value.libraryItems
+        val fromIdx = curList.indexOfFirst { it.id == fromId }
+        val toIdx = curList.indexOfFirst { it.id == toId }
+        if (fromIdx < 0 || toIdx < 0) return
+        val visibleIds = curList.map { it.id }
+        val nextList = curList.toMutableList().apply {
+            val moved = removeAt(fromIdx)
+            add(toIdx, moved)
+        }
+        prefs.edit().putString("lib_sort", "custom").apply()
+        _ui.update { it.copy(libSort = "custom", libraryItems = nextList) }
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.reorderItems(fromId, toId, visibleIds)
+        }
+    }
+
+    // Batch multi-select (#6)
+    fun toggleSelectionMode(initialId: String? = null) {
+        _ui.update { cur ->
+            if (cur.selectionMode && initialId == null) {
+                cur.copy(selectionMode = false, selectedIds = emptySet())
+            } else {
+                cur.copy(
+                    selectionMode = true,
+                    selectedIds = if (initialId != null) cur.selectedIds + initialId else cur.selectedIds,
+                )
+            }
+        }
+    }
+
+    fun toggleSelectItem(id: String) {
+        _ui.update { cur ->
+            val next = if (id in cur.selectedIds) cur.selectedIds - id else cur.selectedIds + id
+            cur.copy(selectedIds = next, selectionMode = next.isNotEmpty() || cur.selectionMode)
+        }
+    }
+
+    fun selectAllVisible() {
+        _ui.update { cur ->
+            val allIds = cur.libraryItems.map { it.id }.toSet()
+            val next = if (cur.selectedIds.size == allIds.size) emptySet() else allIds
+            cur.copy(selectionMode = true, selectedIds = next)
+        }
+    }
+
+    fun clearSelection() = _ui.update { it.copy(selectionMode = false, selectedIds = emptySet()) }
+
+    fun batchFavorite() {
+        val ids = _ui.value.selectedIds
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.setFavoriteBatch(ids, true)
+            reloadLibraryState()
+        }
+    }
+
+    fun batchAddToPlaylist(playlistId: String) {
+        val ids = _ui.value.selectedIds
+        if (ids.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.addItemsToPlaylist(playlistId, ids)
+            reloadLibraryState()
+        }
+    }
+
+    fun batchDelete(deleteFromDevice: Boolean) {
+        val ids = _ui.value.selectedIds
+        if (ids.isEmpty()) return
+        if (_ui.value.currentPlayerItem?.id in ids) stopPlayer()
+        clearSelection()
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.removeItemsBatch(ids, deleteFromDevice)
+            reloadLibraryState()
+        }
     }
 
     fun reloadLibraryState() {
@@ -987,16 +1227,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             val f = if (s.libFilter == "playlists") "all" else s.libFilter
             val pid = if (s.libFilter == "playlists") s.activePlaylistId else null
-            val list = libraryRepo.listItems(f, s.libQuery, s.libSort, pid)
+            val list = libraryRepo.listItems(f, s.libQuery, s.libSort, pid, s.libSource)
             val total = libraryRepo.count()
             val bytes = list.sumOf { it.sizeBytes }
             val pls = libraryRepo.listPlaylists()
+            val hasDev = libraryRepo.hasDeviceItems()
             _ui.update {
                 it.copy(
                     libraryItems = list,
                     totalLibraryCount = total,
                     totalLibraryBytes = bytes,
                     playlists = pls,
+                    hasDeviceItems = hasDev,
                 )
             }
         }
@@ -1087,13 +1329,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // Player operations
-    fun playItem(item: MediaItem, forceFullScreen: Boolean = false) {
+    fun playItem(item: MediaItem, forceFullScreen: Boolean = false, overrideQueue: List<MediaItem>? = null) {
         if (!item.exists) return
         val p = mediaController ?: return
         val cur = _ui.value
         val openFull = forceFullScreen || item.kind == "video"
 
-        if (cur.currentPlayerItem?.id == item.id) {
+        if (overrideQueue == null && cur.currentPlayerItem?.id == item.id) {
             if (openFull && !cur.fullPlayerOpen) {
                 _ui.update { it.copy(fullPlayerOpen = true) }
                 if (!p.isPlaying) p.play()
@@ -1104,8 +1346,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
 
         saveCurrentPosition()
-        val queue = buildQueueFor(item)
-        val resumeMs = if (cur.resumeEnabled && item.durationSec >= 60L && item.lastPositionMs > 5_000L &&
+        val queue = (overrideQueue ?: buildQueueFor(item)).let { q ->
+            if (q.any { it.id == item.id }) q else listOf(item) + q
+        }
+        val startIdx = queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        // Resume only for videos or long podcasts (>=15 min); songs ALWAYS start from 0:00
+        val resumeMs = if (cur.resumeEnabled && canResumeItem(item) && item.lastPositionMs > 5_000L &&
             item.lastPositionMs < (item.durationSec * 1000L) - 10_000L
         ) item.lastPositionMs else 0L
         lastSavedPosMs = resumeMs
@@ -1122,11 +1368,60 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             )
         }
         p.volume = 1f
-        p.setMediaItem(buildExoItem(item), resumeMs)
+        p.repeatMode = toExoRepeatMode(cur.repeatMode)
+        p.shuffleModeEnabled = cur.shuffle
+        p.setMediaItems(queue.map { buildExoItem(it) }, startIdx, resumeMs)
         p.prepare()
         p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
         p.play()
         if (item.kind == "audio" && _ui.value.autoLyrics) loadLyricsForCurrent(force = false)
+    }
+
+    fun playNext(item: MediaItem) {
+        if (!item.exists) return
+        val p = mediaController
+        val cur = _ui.value.currentPlayerItem
+        if (p == null || cur == null || p.mediaItemCount == 0) {
+            playItem(item)
+            return
+        }
+        if (cur.id == item.id) return
+        val curIdx = p.currentMediaItemIndex.coerceIn(0, (p.mediaItemCount - 1).coerceAtLeast(0))
+        val insertIdx = (curIdx + 1).coerceAtMost(p.mediaItemCount)
+        p.addMediaItem(insertIdx, buildExoItem(item))
+        val newQ = _ui.value.playerQueue.toMutableList().apply {
+            val uiCur = indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+            // Keep one clean copy right after the active track
+            for (i in size - 1 downTo 0) {
+                if (i != uiCur && this[i].id == item.id) removeAt(i)
+            }
+            val updatedCur = indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+            add((updatedCur + 1).coerceAtMost(size), item)
+        }
+        _ui.update {
+            it.copy(
+                playerQueue = newQ,
+                toastMessage = I18n.tr(it.lang, "queued_next"),
+            )
+        }
+    }
+
+    fun addToQueue(item: MediaItem) {
+        if (!item.exists) return
+        val p = mediaController
+        val cur = _ui.value.currentPlayerItem
+        if (p == null || cur == null || p.mediaItemCount == 0) {
+            playItem(item)
+            return
+        }
+        p.addMediaItem(buildExoItem(item))
+        val newQ = _ui.value.playerQueue + item
+        _ui.update {
+            it.copy(
+                playerQueue = newQ,
+                toastMessage = I18n.tr(it.lang, "queued_end"),
+            )
+        }
     }
 
     private fun buildQueueFor(item: MediaItem): List<MediaItem> {
@@ -1211,22 +1506,43 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val s = _ui.value
         val cur = s.currentPlayerItem ?: return
         saveCurrentPosition()
+        crossfadeTriggeredFor = null
+        lastSavedPosMs = 0L
+
+        if (p.mediaItemCount > 1) {
+            p.volume = 1f
+            if (delta > 0) {
+                if (p.hasNextMediaItem()) {
+                    p.seekToNextMediaItem()
+                    p.seekTo(0L)
+                    p.play()
+                } else if (!fromAutoNext || s.repeatMode == "all") {
+                    p.seekTo(0, 0L)
+                    p.play()
+                } else {
+                    p.pause()
+                    p.seekTo(0L)
+                }
+            } else {
+                if (p.hasPreviousMediaItem()) {
+                    p.seekToPreviousMediaItem()
+                    p.seekTo(0L)
+                    p.play()
+                } else {
+                    p.seekTo((p.mediaItemCount - 1).coerceAtLeast(0), 0L)
+                    p.play()
+                }
+            }
+            _ui.update { it.copy(positionMs = 0L) }
+            return
+        }
+
         val q = s.playerQueue.ifEmpty { buildQueueFor(cur) }
         if (q.isEmpty()) return
-        val nextItem = if (s.shuffle && q.size > 1) {
-            q.filter { it.id != cur.id }.random()
-        } else {
-            val idx = q.indexOfFirst { it.id == cur.id }
-            val nextIdx = if (idx < 0) 0 else idx + delta
-            if (nextIdx !in q.indices) {
-                if (fromAutoNext && s.repeatMode != "all") {
-                    p.pause(); p.seekTo(0L); return
-                }
-                q[(nextIdx + q.size) % q.size]
-            } else q[nextIdx]
-        }
+        val idx = q.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+        val nextIdx = (idx + delta + q.size) % q.size
+        val nextItem = q[nextIdx]
         val keepFull = s.fullPlayerOpen || nextItem.kind == "video"
-        crossfadeTriggeredFor = null
         _ui.update {
             it.copy(
                 currentPlayerItem = nextItem,
@@ -1237,7 +1553,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 lyricsResult = LyricsResult(),
             )
         }
-        p.setMediaItem(buildExoItem(nextItem))
+        p.volume = 1f
+        p.setMediaItems(q.map { buildExoItem(it) }, nextIdx, 0L)
         p.prepare()
         p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
         p.play()
