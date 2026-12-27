@@ -1,4 +1,5 @@
 """Built-in inline AudioEngine (ffmpeg + winmm) and MediaServer (HTML5 player)."""
+import array
 import bisect
 import ctypes
 from ctypes import wintypes
@@ -9,14 +10,39 @@ import queue
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 import webbrowser
 from pathlib import Path
 
 from i18n import t
+import lyrics as sn_lyrics
+
+EQ_FREQS = (60, 230, 910, 3600, 14000)
+EQ_PRESETS = {
+    "flat":  [0, 0, 0, 0, 0],
+    "bass":  [6, 4, 0, 0, 1],
+    "rock":  [5, 2, -2, 3, 4],
+    "pop":   [-1, 2, 4, 2, -1],
+    "vocal": [-2, -1, 4, 4, 1],
+    "night": [-3, -1, 2, 1, -2],
+}
+
+
+def build_ffmpeg_eq_filter(bands_5=None, bass_boost=0):
+    parts = []
+    bands = list(bands_5 or [0, 0, 0, 0, 0])
+    for freq, gain in zip(EQ_FREQS, bands):
+        g = max(-12.0, min(12.0, float(gain or 0)))
+        if abs(g) >= 0.2:
+            parts.append(f"equalizer=f={freq}:width_type=o:width=1.4:g={g:.1f}")
+    bb = max(0.0, min(100.0, float(bass_boost or 0)))
+    if bb >= 1.0:
+        parts.append(f"bass=g={bb * 0.08:.1f}:f=90")
+    return ",".join(parts)
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 WAVE_MAPPER = 0xFFFFFFFF
@@ -32,7 +58,7 @@ NUM_SLOTS = 8
 DECODE_CHUNK = 65536
 MAX_RAM_PCM = 180 * 1024 * 1024  # ~17 min stereo 44.1kHz 16-bit PCM
 RAM_MAX_SEC = 960
-PLAYER_TITLE = "YT Downloader Player"
+PLAYER_TITLE = "SaveNook Player"
 
 MIME_MAP = {
     ".mp4": "video/mp4",
@@ -145,6 +171,90 @@ class AudioEngine:
         self._pcm_done = False
         self._pcm_overflow = False
         self._pcm_error = False
+        self._eq_filter = ""
+        self._crossfade_sec = 0
+        self._fade_in_pcm = b""
+        self._fade_in_off = 0
+        self._fade_in_total = 0
+
+    def set_eq(self, bands_5=None, bass_boost=0):
+        af = build_ffmpeg_eq_filter(bands_5, bass_boost)
+        with self._lock:
+            changed = (af != self._eq_filter)
+            self._eq_filter = af
+            path = self.path
+            dur = self.duration
+            was_playing = self._playing
+            was_paused = self._paused
+            pos = self._snapshot_pos_locked() if was_playing else 0.0
+        if changed and path and was_playing:
+            with self._lock:
+                self._clear_cache_locked()
+            self.play(path, duration=dur, start_sec=pos, start_paused=was_paused)
+
+    def set_crossfade(self, seconds):
+        try:
+            s = int(seconds or 0)
+        except Exception:
+            s = 0
+        with self._lock:
+            self._crossfade_sec = s if s in (0, 2, 3, 4, 5) else 0
+
+    def crossfade_to(self, next_path, next_dur=None, fade_sec=None):
+        """Smoothly blend outgoing audio into next_path over fade_sec seconds."""
+        ffmpeg = self._ffmpeg_getter()
+        if not ffmpeg or not next_path or not os.path.exists(next_path):
+            return self.play(next_path, duration=next_dur)
+        with self._lock:
+            fs = int(fade_sec if fade_sec is not None else self._crossfade_sec)
+            playing = self._playing and not self._paused
+            cur_pos = self._snapshot_pos_locked() if playing else 0.0
+            cur_path = self.path
+        if fs <= 0 or not playing or not cur_path or not os.path.exists(cur_path):
+            return self.play(next_path, duration=next_dur)
+
+        # Decode tail of outgoing track and head of incoming track in background, then stream mixed PCM seamlessly
+        target_bytes = fs * BYTES_PER_SEC
+        with self._lock:
+            af = self._eq_filter
+        tail_cmd = [ffmpeg, "-v", "error", "-ss", f"{cur_pos:.3f}", "-t", f"{fs:.2f}", "-i", cur_path, "-vn"]
+        head_cmd = [ffmpeg, "-v", "error", "-t", f"{fs:.2f}", "-i", next_path, "-vn"]
+        if af:
+            tail_cmd += ["-af", af]
+            head_cmd += ["-af", af]
+        tail_cmd += ["-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1"]
+        head_cmd += ["-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1"]
+
+        def _mix_worker():
+            try:
+                t_raw = subprocess.run(tail_cmd, capture_output=True, timeout=8, creationflags=NO_WINDOW).stdout or b""
+                h_raw = subprocess.run(head_cmd, capture_output=True, timeout=8, creationflags=NO_WINDOW).stdout or b""
+                t_arr = array.array("h")
+                h_arr = array.array("h")
+                t_arr.frombytes(t_raw[: len(t_raw) & ~3])
+                h_arr.frombytes(h_raw[: len(h_raw) & ~3])
+                n = min(len(t_arr), len(h_arr), target_bytes // 2)
+                if n < SAMPLE_RATE:
+                    self.play(next_path, duration=next_dur)
+                    return
+                out = array.array("h", [0]) * n
+                denom = float(n)
+                for i in range(n):
+                    w = i / denom
+                    v = int(t_arr[i] * (1.0 - w) + h_arr[i] * w)
+                    out[i] = 32767 if v > 32767 else (-32768 if v < -32768 else v)
+                mixed = out.tobytes()
+                # Push mixed transition and start incoming track at fade_sec offset
+                with self._cond:
+                    self._fade_in_pcm = mixed
+                    self._fade_in_off = 0
+                    self._fade_in_total = len(mixed)
+                self.play(next_path, duration=next_dur, start_sec=float(n) / (SAMPLE_RATE * CHANNELS), start_paused=False)
+            except Exception:
+                self.play(next_path, duration=next_dur)
+
+        threading.Thread(target=_mix_worker, daemon=True).start()
+        return True
 
     def available(self):
         return os.name == "nt" and _winmm is not None and bool(self._ffmpeg_getter())
@@ -231,10 +341,12 @@ class AudioEngine:
     def _decoder_loop(self, pgen, ffmpeg, path):
         proc = None
         try:
-            cmd = [
-                ffmpeg, "-v", "error", "-i", path, "-vn",
-                "-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1",
-            ]
+            with self._lock:
+                af = self._eq_filter
+            cmd = [ffmpeg, "-v", "error", "-i", path, "-vn"]
+            if af:
+                cmd += ["-af", af]
+            cmd += ["-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1"]
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -433,6 +545,18 @@ class AudioEngine:
 
                 idx = 0
                 ended_naturally = False
+                # Play optional pre-mixed crossfade bridge before new track PCM
+                with self._lock:
+                    bridge = self._fade_in_pcm
+                    self._fade_in_pcm = b""
+                if bridge:
+                    pos_b = 0
+                    while pos_b < len(bridge):
+                        chunk_b = bridge[pos_b:pos_b + BUF_SIZE]
+                        idx, ok = self._submit_pcm(h, slots, idx, gen, chunk_b)
+                        if not ok:
+                            break
+                        pos_b += len(chunk_b)
                 if mode == "ram":
                     while True:
                         data, status = self._read_ram_slice(gen, pgen, byte_off)
@@ -472,13 +596,15 @@ class AudioEngine:
                         continue
                     proc = None
                     try:
+                        with self._lock:
+                            af = self._eq_filter
                         cmd = [ffmpeg, "-v", "error"]
                         if start_sec > 0.01:
                             cmd += ["-ss", f"{start_sec:.3f}"]
-                        cmd += [
-                            "-i", path, "-vn", "-f", "s16le",
-                            "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1",
-                        ]
+                        cmd += ["-i", path, "-vn"]
+                        if af:
+                            cmd += ["-af", af]
+                        cmd += ["-f", "s16le", "-ac", str(CHANNELS), "-ar", str(SAMPLE_RATE), "pipe:1"]
                         proc = subprocess.Popen(
                             cmd,
                             stdout=subprocess.PIPE,
@@ -785,7 +911,27 @@ def _parse_range(range_header, total):
     return start, end
 
 
-def _build_player_html(token, initial_id):
+def _build_player_html(token, initial_id, theme=None, resume_enabled=True):
+    pal = theme or {}
+    bg = pal.get("bg", "#141418")
+    card = pal.get("card", "#1e1e24")
+    card2 = pal.get("card2", "#2a2a32")
+    hover = pal.get("hover", "#3a3a44")
+    accent = pal.get("accent", "#e5383b")
+    accent_h = pal.get("accent_hover", "#b81d24")
+    text_c = pal.get("text", "#f1f1f5")
+    muted = pal.get("muted", "#8b8b99")
+    border = pal.get("border", "#2e2e38")
+    is_light = pal.get("mode") == "light"
+    main_bg = bg if is_light else "#0d0d10"
+    topbar_bg = "rgba(255,255,255,0.92)" if is_light else "rgba(20,20,24,0.92)"
+    audio_bg = f"radial-gradient(circle at 50% 40%, {card2} 0%, {bg} 70%)"
+    audio_bg_filter = "blur(42px) opacity(0.22)" if is_light else "blur(42px) brightness(0.32)"
+    audio_meta = muted if is_light else "#b9b9c7"
+    err_bg = "rgba(243,244,248,0.94)" if is_light else "rgba(16,16,20,0.92)"
+    err_p = text_c if is_light else "#d8d8e4"
+    pl_active = card2 if is_light else "#2c1d22"
+    scroll_thumb = border if is_light else "#383844"
     strings = {
         "playlist": t("player_playlist"),
         "autonext": t("player_autonext"),
@@ -799,8 +945,15 @@ def _build_player_html(token, initial_id):
         "next": t("player_next"),
         "video": t("lib_video"),
         "audio": t("lib_audio"),
+        "lyrics": t("lyrics_btn"),
+        "lyricsLoading": t("lyrics_loading"),
+        "lyricsNone": t("lyrics_not_found"),
+        "eq": t("eq_title"),
+        "sleep": t("sleep_timer"),
+        "sleepOff": t("sleep_off"),
+        "shuffle": t("shuffle_tip"),
     }
-    cfg = json.dumps({"token": token, "initialId": initial_id, "s": strings}, ensure_ascii=False)
+    cfg = json.dumps({"token": token, "initialId": initial_id, "resume": bool(resume_enabled), "s": strings}, ensure_ascii=False)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -810,16 +963,16 @@ def _build_player_html(token, initial_id):
 <link rel="icon" href="/icon.png?token={token}">
 <style>
 :root {{
-  --bg:#141418; --card:#1e1e24; --card2:#2a2a32; --accent:#e5383b;
-  --accent-hover:#b81d24; --text:#f1f1f5; --muted:#8b8b99; --border:#2e2e38;
+  --bg:{bg}; --card:{card}; --card2:{card2}; --hover:{hover}; --accent:{accent};
+  --accent-hover:{accent_h}; --text:{text_c}; --muted:{muted}; --border:{border};
 }}
 * {{ box-sizing:border-box; margin:0; padding:0; }}
 html, body {{ height:100%; background:var(--bg); color:var(--text); font-family:"Segoe UI",system-ui,sans-serif; overflow:hidden; }}
 #app {{ display:flex; height:100vh; width:100vw; }}
-#main {{ flex:1; min-width:0; display:flex; flex-direction:column; position:relative; background:#0d0d10; }}
+#main {{ flex:1; min-width:0; display:flex; flex-direction:column; position:relative; background:{main_bg}; }}
 #topbar {{
   display:flex; align-items:center; justify-content:space-between; gap:12px;
-  padding:10px 16px; background:rgba(20,20,24,0.92); border-bottom:1px solid var(--border);
+  padding:10px 16px; background:{topbar_bg}; border-bottom:1px solid var(--border);
   z-index:5;
 }}
 #nowTitle {{ font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
@@ -830,7 +983,7 @@ html, body {{ height:100%; background:var(--bg); color:var(--text); font-family:
   padding:6px 10px; font-size:12px; cursor:pointer; display:inline-flex; align-items:center; gap:6px;
   transition:background .15s;
 }}
-.btn:hover {{ background:#3a3a44; }}
+.btn:hover {{ background:var(--hover); }}
 .btn.active {{ background:var(--accent); color:#fff; }}
 .btn.icon {{ padding:6px 9px; font-size:14px; }}
 #stage {{ flex:1; min-height:0; position:relative; display:flex; align-items:center; justify-content:center; overflow:hidden; background:#000; }}
@@ -839,12 +992,12 @@ video.hidden {{ display:none; }}
 #audioStage {{
   position:absolute; inset:0; display:none; align-items:center; justify-content:center;
   flex-direction:column; gap:18px; padding:28px; text-align:center; overflow:hidden;
-  background:radial-gradient(circle at 50% 40%, #2a1820 0%, #141418 70%);
+  background:{audio_bg};
 }}
 #audioStage.show {{ display:flex; }}
 #audioBg {{
   position:absolute; inset:-40px; background-size:cover; background-position:center;
-  filter:blur(42px) brightness(0.32); transform:scale(1.1); z-index:0;
+  filter:{audio_bg_filter}; transform:scale(1.1); z-index:0;
 }}
 #audioCard {{ position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; gap:14px; max-width:520px; }}
 #audioCover {{
@@ -854,13 +1007,13 @@ video.hidden {{ display:none; }}
 }}
 #audioCover img {{ width:100%; height:100%; object-fit:cover; border-radius:18px; }}
 #audioTitle {{ font-size:22px; font-weight:700; line-height:1.25; }}
-#audioMeta {{ font-size:14px; color:#b9b9c7; }}
+#audioMeta {{ font-size:14px; color:{audio_meta}; }}
 #errBox {{
   position:absolute; inset:0; display:none; align-items:center; justify-content:center;
-  flex-direction:column; gap:14px; padding:24px; background:rgba(16,16,20,0.92); z-index:6; text-align:center;
+  flex-direction:column; gap:14px; padding:24px; background:{err_bg}; z-index:6; text-align:center;
 }}
 #errBox.show {{ display:flex; }}
-#errBox p {{ max-width:440px; color:#d8d8e4; font-size:14px; line-height:1.45; }}
+#errBox p {{ max-width:440px; color:{err_p}; font-size:14px; line-height:1.45; }}
 #controls {{
   background:var(--card); border-top:1px solid var(--border); padding:8px 14px 10px;
   display:flex; flex-direction:column; gap:8px; z-index:5;
@@ -895,7 +1048,7 @@ select.btn {{ padding:5px 8px; outline:none; }}
   border:1px solid transparent; transition:background .12s;
 }}
 .pl-item:hover {{ background:var(--card2); }}
-.pl-item.active {{ background:#2c1d22; border-color:var(--accent); }}
+.pl-item.active {{ background:{pl_active}; border-color:var(--accent); }}
 .pl-thumb {{
   width:72px; height:40px; border-radius:6px; background:var(--card2); flex-shrink:0;
   overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:16px;
@@ -906,7 +1059,7 @@ select.btn {{ padding:5px 8px; outline:none; }}
 .pl-sub {{ font-size:11px; color:var(--muted); margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
 ::-webkit-scrollbar {{ width:8px; }}
 ::-webkit-scrollbar-track {{ background:transparent; }}
-::-webkit-scrollbar-thumb {{ background:#383844; border-radius:4px; }}
+::-webkit-scrollbar-thumb {{ background:{scroll_thumb}; border-radius:4px; }}
 #main:fullscreen #stage, #main:-webkit-full-screen #stage {{ position:absolute; inset:0; }}
 #main:fullscreen #topbar, #main:-webkit-full-screen #topbar {{
   position:absolute; top:0; left:0; right:0;
@@ -919,6 +1072,22 @@ select.btn {{ padding:5px 8px; outline:none; }}
   border-top:0; padding:24px 20px 14px; transition:opacity .25s ease;
 }}
 #main:fullscreen #btnSide, #main:-webkit-full-screen #btnSide {{ display:none; }}
+#lyricsPanel {{
+  position:absolute; inset:16px 24px; display:none; flex-direction:column; gap:8px;
+  overflow-y:auto; text-align:center; padding:32px 16px; border-radius:14px;
+  background:rgba(12,12,18,0.82); backdrop-filter:blur(10px); z-index:4; color:#f1f1f5;
+}}
+#lyricsPanel.show {{ display:flex; }}
+.lyr-line {{ font-size:16px; color:#9a9aae; transition:all .2s; padding:3px 6px; }}
+.lyr-line.active {{ font-size:21px; font-weight:700; color:#fff; }}
+#eqPop {{
+  position:absolute; right:16px; bottom:72px; width:270px; display:none; flex-direction:column;
+  gap:8px; padding:12px 14px; border-radius:12px; background:var(--card); border:1px solid var(--border);
+  box-shadow:0 12px 32px rgba(0,0,0,0.45); z-index:8;
+}}
+#eqPop.show {{ display:flex; }}
+.eq-row {{ display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px; color:var(--muted); }}
+.eq-row input[type=range] {{ flex:1; }}
 #main.fs-idle #topbar, #main.fs-idle #controls {{ opacity:0; pointer-events:none; }}
 #main.fs-idle, #main.fs-idle video {{ cursor:none; }}
 </style>
@@ -947,6 +1116,18 @@ select.btn {{ padding:5px 8px; outline:none; }}
           <div id="audioMeta"></div>
         </div>
       </div>
+      <div id="lyricsPanel"></div>
+      <div id="eqPop">
+        <div style="font-size:12px;font-weight:700;display:flex;justify-content:space-between">
+          <span id="eqTitle">EQ</span>
+          <button class="btn" id="eqReset" style="padding:2px 7px;font-size:10px">Flat</button>
+        </div>
+        <div class="eq-row"><span>60Hz</span><input type="range" min="-12" max="12" step="1" value="0" data-eq="0"></div>
+        <div class="eq-row"><span>230Hz</span><input type="range" min="-12" max="12" step="1" value="0" data-eq="1"></div>
+        <div class="eq-row"><span>910Hz</span><input type="range" min="-12" max="12" step="1" value="0" data-eq="2"></div>
+        <div class="eq-row"><span>3.6kHz</span><input type="range" min="-12" max="12" step="1" value="0" data-eq="3"></div>
+        <div class="eq-row"><span>14kHz</span><input type="range" min="-12" max="12" step="1" value="0" data-eq="4"></div>
+      </div>
       <div id="errBox">
         <p id="errText"></p>
         <button class="btn active" id="errExt"></button>
@@ -963,10 +1144,20 @@ select.btn {{ padding:5px 8px; outline:none; }}
           <button class="btn icon" id="btnPrev">⏮</button>
           <button class="btn active icon" id="btnPlay" style="min-width:38px">▶</button>
           <button class="btn icon" id="btnNext">⏭</button>
+          <button class="btn icon" id="btnShuf" title="Shuffle">🔀</button>
+          <button class="btn icon" id="btnRep" title="Repeat">🔁</button>
           <button class="btn icon" id="btnMute">🔊</button>
           <input id="vol" type="range" min="0" max="1" step="0.02" value="0.9">
         </div>
         <div class="group">
+          <select class="btn" id="selSleep" title="Sleep">
+            <option value="0">🌙 Off</option>
+            <option value="15">🌙 15m</option>
+            <option value="30">🌙 30m</option>
+            <option value="60">🌙 60m</option>
+          </select>
+          <button class="btn icon" id="btnLyr" title="Lyrics">🎤</button>
+          <button class="btn icon" id="btnEq" title="EQ">🎛</button>
           <select class="btn" id="selSpeed">
             <option value="0.5">0.5x</option>
             <option value="0.75">0.75x</option>
@@ -1037,6 +1228,84 @@ let remuxTried = false;
 let autoNext = true;
 let subsOn = false;
 let seeking = false;
+let shuffleOn = false;
+let repeatMode = 'off';
+let sleepEndMs = 0;
+let lyricLines = [];
+let lyrOpen = false;
+let audioCtx = null;
+let eqFilters = [];
+const lyricsPanel = document.getElementById('lyricsPanel');
+const eqPop = document.getElementById('eqPop');
+const btnLyr = document.getElementById('btnLyr');
+const btnEq = document.getElementById('btnEq');
+const btnShuf = document.getElementById('btnShuf');
+const btnRep = document.getElementById('btnRep');
+document.getElementById('eqTitle').textContent = S.eq || 'EQ';
+btnShuf.title = S.shuffle || 'Shuffle';
+btnLyr.title = S.lyrics || 'Lyrics';
+btnEq.title = S.eq || 'EQ';
+
+function ensureWebEq() {{
+  if (audioCtx) return;
+  try {{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    const src = audioCtx.createMediaElementSource(v);
+    const freqs = [60, 230, 910, 3600, 14000];
+    let prev = src;
+    eqFilters = freqs.map(f => {{
+      const flt = audioCtx.createBiquadFilter();
+      flt.type = 'peaking';
+      flt.frequency.value = f;
+      flt.Q.value = 1.2;
+      flt.gain.value = 0;
+      prev.connect(flt);
+      prev = flt;
+      return flt;
+    }});
+    prev.connect(audioCtx.destination);
+  }} catch {{}}
+}}
+
+async function loadLyricsFor(id) {{
+  lyricLines = [];
+  if (!lyrOpen || !id) return;
+  lyricsPanel.innerHTML = `<div class="lyr-line">${{esc(S.lyricsLoading || '…')}}</div>`;
+  try {{
+    const r = await fetch(`/api/lyrics/${{id}}?token=${{T}}`);
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    if (d.lines && d.lines.length) {{
+      lyricLines = d.lines;
+      lyricsPanel.innerHTML = d.lines.map((l, i) => `<div class="lyr-line" data-li="${{i}}">${{esc(l.text || '♪')}}</div>`).join('');
+    }} else if (d.plain) {{
+      lyricsPanel.innerHTML = d.plain.split('\\n').map(l => `<div class="lyr-line">${{esc(l)}}</div>`).join('');
+    }} else {{
+      lyricsPanel.innerHTML = `<div class="lyr-line">${{esc(S.lyricsNone || 'No lyrics')}}</div>`;
+    }}
+  }} catch {{
+    lyricsPanel.innerHTML = `<div class="lyr-line">${{esc(S.lyricsNone || 'No lyrics')}}</div>`;
+  }}
+}}
+
+function syncLyrics(curSec) {{
+  if (!lyrOpen || !lyricLines.length) return;
+  let activeIdx = -1;
+  for (let i = 0; i < lyricLines.length; i++) {{
+    if (lyricLines[i].time <= curSec + 0.15) activeIdx = i;
+    else break;
+  }}
+  const els = lyricsPanel.querySelectorAll('.lyr-line');
+  els.forEach((el, idx) => {{
+    const on = idx === activeIdx;
+    if (el.classList.contains('active') !== on) {{
+      el.classList.toggle('active', on);
+      if (on) el.scrollIntoView({{ block: 'center', behavior: 'smooth' }});
+    }}
+  }});
+}}
 let lastKnownDur = 0;
 let fsTimer = null;
 let overUi = false;
@@ -1192,33 +1461,75 @@ function playId(id, useRemux = false) {{
   }}
 
   const src = useRemux ? `/stream/${{id}}?token=${{T}}&remux=1` : `/media/${{id}}?token=${{T}}`;
+  const resumePos = (CFG.resume && !useRemux && it.last_pos && it.last_pos > 5) ? Number(it.last_pos) : 0;
   v.src = src;
+  if (resumePos > 0) {{
+    const applyResume = () => {{
+      const d = isFinite(v.duration) && v.duration > 0 ? v.duration : lastKnownDur;
+      if (d >= 60 && resumePos < d - 10) {{
+        try {{ v.currentTime = resumePos; }} catch {{}}
+      }}
+      v.removeEventListener('loadedmetadata', applyResume);
+    }};
+    v.addEventListener('loadedmetadata', applyResume);
+  }}
   v.playbackRate = parseFloat(document.getElementById('selSpeed').value) || 1;
   v.play().catch(() => {{}});
   fetch(`/api/playing?token=${{T}}`, {{ method: 'POST' }}).catch(() => {{}});
   updateMediaSession(it);
+  loadLyricsFor(id);
   renderList();
   const active = listEl.querySelector('.pl-item.active');
   if (active) active.scrollIntoView({{ block: 'nearest' }});
 }}
 
+let lastReportTs = 0;
+function reportProgress(pos, dur, force = false) {{
+  if (!curId) return;
+  const now = Date.now();
+  if (!force && now - lastReportTs < 5000) return;
+  lastReportTs = now;
+  fetch(`/api/progress?token=${{T}}`, {{
+    method: 'POST',
+    headers: {{ 'Content-Type': 'application/json' }},
+    body: JSON.stringify({{ id: curId, pos: pos || 0, dur: dur || lastKnownDur || 0 }})
+  }}).catch(() => {{}});
+}}
+
 function step(delta) {{
   if (!items.length) return;
   const i = curIndex();
+  if (shuffleOn && items.length > 1) {{
+    let next = i;
+    while (next === i) next = Math.floor(Math.random() * items.length);
+    playId(items[next].id);
+    return;
+  }}
   const next = i < 0 ? 0 : (i + delta + items.length) % items.length;
   playId(items[next].id);
 }}
 
-v.addEventListener('play', () => {{ btnPlay.textContent = '⏸'; fetch(`/api/playing?token=${{T}}`, {{ method: 'POST' }}).catch(() => {{}}); wakeFs(); }});
-v.addEventListener('pause', () => {{ btnPlay.textContent = '▶'; if (fsTimer) {{ clearTimeout(fsTimer); fsTimer = null; }} mainEl.classList.remove('fs-idle'); }});
-v.addEventListener('ended', () => {{ if (autoNext && items.length > 1) step(1); }});
+v.addEventListener('play', () => {{ btnPlay.textContent = '⏸'; if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {{}}); fetch(`/api/playing?token=${{T}}`, {{ method: 'POST' }}).catch(() => {{}}); wakeFs(); }});
+v.addEventListener('pause', () => {{ btnPlay.textContent = '▶'; reportProgress(v.currentTime, v.duration, true); if (fsTimer) {{ clearTimeout(fsTimer); fsTimer = null; }} mainEl.classList.remove('fs-idle'); }});
+v.addEventListener('ended', () => {{
+  reportProgress(0, v.duration, true);
+  if (repeatMode === 'one') {{ v.currentTime = 0; v.play().catch(() => {{}}); return; }}
+  if (autoNext && (items.length > 1 || repeatMode === 'all')) step(1);
+}});
 v.addEventListener('timeupdate', () => {{
   const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : lastKnownDur;
   tCur.textContent = fmtTime(v.currentTime);
+  if (sleepEndMs && Date.now() >= sleepEndMs) {{
+    sleepEndMs = 0;
+    document.getElementById('selSleep').value = '0';
+    v.pause();
+  }}
   if (dur > 0) {{
     tDur.textContent = fmtTime(dur);
     if (!seeking) seek.value = Math.min(1000, Math.round((v.currentTime / dur) * 1000));
+    if (!v.paused) reportProgress(v.currentTime, dur, false);
   }}
+  syncLyrics(v.currentTime);
 }});
 v.addEventListener('error', () => {{
   if (!curId) return;
@@ -1259,6 +1570,40 @@ btnSubs.addEventListener('click', () => {{
   btnSubs.classList.toggle('active', subsOn);
 }});
 btnAuto.addEventListener('click', () => {{ autoNext = !autoNext; btnAuto.classList.toggle('active', autoNext); }});
+btnShuf.addEventListener('click', () => {{ shuffleOn = !shuffleOn; btnShuf.classList.toggle('active', shuffleOn); }});
+btnRep.addEventListener('click', () => {{
+  repeatMode = repeatMode === 'off' ? 'all' : (repeatMode === 'all' ? 'one' : 'off');
+  btnRep.textContent = repeatMode === 'one' ? '🔂' : '🔁';
+  btnRep.classList.toggle('active', repeatMode !== 'off');
+}});
+document.getElementById('selSleep').addEventListener('change', e => {{
+  const m = parseInt(e.target.value, 10) || 0;
+  sleepEndMs = m > 0 ? Date.now() + m * 60000 : 0;
+}});
+btnLyr.addEventListener('click', () => {{
+  lyrOpen = !lyrOpen;
+  btnLyr.classList.toggle('active', lyrOpen);
+  lyricsPanel.classList.toggle('show', lyrOpen);
+  if (lyrOpen && curId) loadLyricsFor(curId);
+}});
+btnEq.addEventListener('click', () => {{
+  ensureWebEq();
+  eqPop.classList.toggle('show');
+  btnEq.classList.toggle('active', eqPop.classList.contains('show'));
+}});
+eqPop.querySelectorAll('input[data-eq]').forEach(inp => {{
+  inp.addEventListener('input', () => {{
+    ensureWebEq();
+    const idx = parseInt(inp.dataset.eq, 10);
+    if (eqFilters[idx]) eqFilters[idx].gain.value = parseFloat(inp.value) || 0;
+  }});
+}});
+document.getElementById('eqReset').addEventListener('click', () => {{
+  eqPop.querySelectorAll('input[data-eq]').forEach((inp, i) => {{
+    inp.value = '0';
+    if (eqFilters[i]) eqFilters[i].gain.value = 0;
+  }});
+}});
 btnSide.addEventListener('click', () => {{
   sidebar.classList.toggle('hidden');
   btnSide.classList.toggle('active', !sidebar.classList.contains('hidden'));
@@ -1329,12 +1674,14 @@ function connectEvents() {{
 class MediaServer:
     """Localhost HTTP streaming server + Chromium app-mode player window."""
 
-    def __init__(self, library, app_dir, icon_path, ffmpeg_getter, on_player_playing=None):
+    def __init__(self, library, app_dir, icon_path, ffmpeg_getter, on_player_playing=None, theme_getter=None, resume_getter=None):
         self.library = library
         self.profile_dir = Path(app_dir) / "player_profile"
         self.icon_path = Path(icon_path)
         self._ffmpeg_getter = ffmpeg_getter
         self._on_player_playing = on_player_playing
+        self._theme_getter = theme_getter
+        self._resume_getter = resume_getter
         self.token = secrets.token_urlsafe(16)
         self._lock = threading.Lock()
         self._server = None
@@ -1355,6 +1702,7 @@ class MediaServer:
             "ext": it.get("ext") or "",
             "resolution": it.get("resolution") or "",
             "size": it.get("size") or 0,
+            "last_pos": float(it.get("last_pos") or 0.0),
             "has_thumb": bool(self.library.thumb_path(it)),
         }
 
@@ -1399,7 +1747,9 @@ class MediaServer:
                         path = parsed.path
                         if path == "/player":
                             iid = (qs.get("id") or [""])[0]
-                            html = _build_player_html(srv.token, iid).encode("utf-8")
+                            th = srv._theme_getter() if srv._theme_getter else None
+                            re_en = srv._resume_getter() if srv._resume_getter else True
+                            html = _build_player_html(srv.token, iid, theme=th, resume_enabled=re_en).encode("utf-8")
                             self._send_bytes(200, html, "text/html; charset=utf-8")
                         elif path == "/icon.png":
                             if srv.icon_path.exists():
@@ -1430,6 +1780,15 @@ class MediaServer:
                             self._handle_remux(path[len("/stream/"):])
                         elif path.startswith("/subs/"):
                             self._handle_subs(path[len("/subs/"):])
+                        elif path.startswith("/api/lyrics/"):
+                            iid = path[len("/api/lyrics/"):]
+                            it = srv.library.get(iid)
+                            data = sn_lyrics.get_lyrics(srv.profile_dir.parent, it, fetch_online=True) if it else {"synced": "", "plain": "", "lines": []}
+                            self._send_bytes(
+                                200,
+                                json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                                "application/json; charset=utf-8",
+                            )
                         else:
                             self._send_bytes(404, b"Not found", "text/plain")
                     except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
@@ -1451,6 +1810,19 @@ class MediaServer:
                         if path == "/api/playing":
                             if srv._on_player_playing:
                                 srv._on_player_playing()
+                            self._send_bytes(200, b"ok", "text/plain")
+                        elif path == "/api/progress":
+                            try:
+                                clen = int(self.headers.get("Content-Length") or "0")
+                                raw_body = self.rfile.read(min(clen, 4096)) if clen > 0 else b"{}"
+                                data = json.loads(raw_body.decode("utf-8", "replace"))
+                                iid = str(data.get("id") or "")
+                                pos = float(data.get("pos") or 0.0)
+                                dur = float(data.get("dur") or 0.0)
+                                if iid:
+                                    srv.library.set_position(iid, pos, dur)
+                            except Exception:
+                                pass
                             self._send_bytes(200, b"ok", "text/plain")
                         elif path.startswith("/api/open_external/"):
                             it = srv.library.get(path[len("/api/open_external/"):])
@@ -1690,6 +2062,223 @@ class MediaServer:
                 q.put_nowait(None)
             except Exception:
                 pass
+        if srv:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:
+                pass
+
+
+def get_lan_ip():
+    """Best-effort local LAN IPv4 address for Wi-Fi QR transfer."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except Exception:
+            return "127.0.0.1"
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+
+class LanTransferServer:
+    """On-demand LAN HTTP server for PC <-> Phone QR Wi-Fi transfer."""
+
+    def __init__(self, library, folder_getter, on_received=None):
+        self.library = library
+        self._folder_getter = folder_getter
+        self._on_received = on_received
+        self.token = secrets.token_hex(4)
+        self._server = None
+        self._thread = None
+        self.port = None
+        self.ip = "127.0.0.1"
+        self.received_count = 0
+
+    @property
+    def running(self):
+        return self._server is not None
+
+    @property
+    def url(self):
+        if not self._server or not self.port:
+            return ""
+        return f"http://{self.ip}:{self.port}/?t={self.token}"
+
+    def start(self):
+        if self._server:
+            return self.url
+        self.ip = get_lan_ip()
+        self.token = secrets.token_hex(4)
+        self.received_count = 0
+        srv = self
+
+        class LanHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                pass
+
+            def _send(self, code, data, ctype, extra=None):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                if extra:
+                    for k, v in extra.items():
+                        self.send_header(k, v)
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+
+            def _ok_tok(self, qs):
+                return secrets.compare_digest((qs.get("t") or [""])[0], srv.token)
+
+            def do_GET(self):
+                try:
+                    parsed = urlparse(self.path)
+                    qs = parse_qs(parsed.query)
+                    if not self._ok_tok(qs):
+                        self._send(403, b"Forbidden", "text/plain")
+                        return
+                    if parsed.path == "/":
+                        items = [it for it in srv.library.list_items() if it.get("exists")]
+                        rows = []
+                        for it in items:
+                            fn = os.path.basename(it["path"])
+                            sz = f"{(it.get('size') or 0) / (1024 * 1024):.1f} MB"
+                            safe_t = (it.get("title") or fn).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                            rows.append(
+                                f'<a class="row" href="/dl/{it["id"]}?t={srv.token}">'
+                                f'<div><b>{safe_t}</b><small>{it.get("ext","")} · {sz}</small></div>'
+                                f'<span>↓</span></a>'
+                            )
+                        body = f"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SaveNook Wi-Fi Transfer</title>
+<style>
+body{{margin:0;padding:18px;background:#141418;color:#f1f1f5;font-family:system-ui,sans-serif}}
+h1{{font-size:20px;margin:0 0 6px}}p{{color:#8b8b99;font-size:13px;margin:0 0 14px}}
+.card{{background:#1e1e24;border-radius:14px;padding:14px;margin-bottom:14px}}
+.row{{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 12px;
+background:#2a2a32;border-radius:10px;margin-top:8px;color:#f1f1f5;text-decoration:none}}
+.row small{{display:block;color:#8b8b99;font-size:11px;margin-top:2px}}
+.row span{{background:#e5383b;color:#fff;border-radius:8px;padding:6px 10px;font-weight:700}}
+button{{background:#e5383b;color:#fff;border:0;border-radius:9px;padding:10px 14px;font-weight:700;cursor:pointer}}
+</style></head><body>
+<h1>SaveNook Wi-Fi</h1>
+<p>Direct local transfer · no cloud · full quality</p>
+<div class="card"><b>Send file to PC</b><br>
+<input id="fi" type="file" style="margin:10px 0;max-width:100%"><br>
+<button onclick="up()">Upload to PC</button> <span id="st" style="font-size:12px;color:#8b8b99"></span></div>
+<div class="card"><b>Library ({len(items)})</b>{''.join(rows) or '<p style="margin-top:10px">Empty</p>'}</div>
+<script>
+async function up(){{
+ const f=document.getElementById('fi').files[0]; if(!f)return;
+ document.getElementById('st').textContent='Uploading...';
+ const r=await fetch('/api/upload?t={srv.token}&name='+encodeURIComponent(f.name),{{method:'POST',body:f}});
+ document.getElementById('st').textContent=r.ok?'Done!':'Error';
+}}
+</script></body></html>""".encode("utf-8")
+                        self._send(200, body, "text/html; charset=utf-8")
+                    elif parsed.path == "/api/items":
+                        items = [
+                            {
+                                "id": it["id"],
+                                "title": it.get("title") or "",
+                                "channel": it.get("channel") or "",
+                                "kind": it.get("kind") or "video",
+                                "ext": it.get("ext") or "",
+                                "size": it.get("size") or 0,
+                                "name": os.path.basename(it["path"]),
+                            }
+                            for it in srv.library.list_items()
+                            if it.get("exists")
+                        ]
+                        self._send(200, json.dumps(items, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                    elif parsed.path.startswith("/dl/"):
+                        iid = parsed.path[4:]
+                        it = srv.library.get(iid)
+                        if not it or not os.path.exists(it["path"]):
+                            self._send(404, b"Not found", "text/plain")
+                            return
+                        fp = it["path"]
+                        total = os.path.getsize(fp)
+                        fn = os.path.basename(fp).replace('"', "_")
+                        self.send_response(200)
+                        self.send_header("Content-Type", MIME_MAP.get(Path(fp).suffix.lower(), "application/octet-stream"))
+                        self.send_header("Content-Length", str(total))
+                        self.send_header("Content-Disposition", f'attachment; filename="{fn}"')
+                        self.end_headers()
+                        with open(fp, "rb") as f:
+                            while True:
+                                chunk = f.read(65536)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                    else:
+                        self._send(404, b"Not found", "text/plain")
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    pass
+                except Exception:
+                    try:
+                        self._send(500, b"Error", "text/plain")
+                    except Exception:
+                        pass
+
+            def do_POST(self):
+                try:
+                    parsed = urlparse(self.path)
+                    qs = parse_qs(parsed.query)
+                    if not self._ok_tok(qs) or parsed.path != "/api/upload":
+                        self._send(403, b"Forbidden", "text/plain")
+                        return
+                    raw_name = unquote((qs.get("name") or ["upload.bin"])[0])
+                    safe_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", os.path.basename(raw_name)).strip(" .") or "upload.bin"
+                    folder = srv._folder_getter() or str(Path.home() / "Downloads")
+                    os.makedirs(folder, exist_ok=True)
+                    dst = os.path.join(folder, safe_name)
+                    if os.path.exists(dst):
+                        stem, ext = os.path.splitext(safe_name)
+                        dst = os.path.join(folder, f"{stem}_{int(time.time())}{ext}")
+                    clen = int(self.headers.get("Content-Length") or "0")
+                    left = clen
+                    with open(dst, "wb") as f:
+                        while left > 0:
+                            chunk = self.rfile.read(min(65536, left))
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            left -= len(chunk)
+                    srv.received_count += 1
+                    if srv._on_received:
+                        srv._on_received(dst)
+                    self._send(200, b'{"ok":true}', "application/json")
+                except Exception:
+                    try:
+                        self._send(500, b"Error", "text/plain")
+                    except Exception:
+                        pass
+
+        httpd = ThreadingHTTPServer(("0.0.0.0", 0), LanHandler)
+        httpd.daemon_threads = True
+        self._server = httpd
+        self.port = httpd.server_address[1]
+        self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self.url
+
+    def stop(self):
+        srv = self._server
+        self._server = None
+        self.port = None
         if srv:
             try:
                 srv.shutdown()

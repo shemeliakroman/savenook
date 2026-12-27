@@ -1,21 +1,22 @@
 package com.shemeliak.ytdownloader
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
-import androidx.media3.exoplayer.ExoPlayer
-import com.yausername.ffmpeg.FFmpeg
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLException
-import com.yausername.youtubedl_android.YoutubeDLRequest
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,17 +26,51 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
 
 data class UiState(
+    val langPref: String = I18n.LANG_AUTO,
     val lang: String = I18n.detectLang(),
+    val themeId: String = "dark",
+    val iconId: String = "classic",
+    val wifiOnly: Boolean = false,
+    val gesturesEnabled: Boolean = true,
+    val resumeEnabled: Boolean = true,
+    val crossfadeSec: Int = 0,
+    val eqPreset: String = "flat",
+    val eqBands: List<Int> = listOf(0, 0, 0, 0, 0),
+    val bassBoost: Int = 0,
+    val loudnorm: Boolean = false,
+    val autoLyrics: Boolean = true,
+    val cookiesLoaded: Boolean = false,
+    val audioLang: String = "auto",
+    val subLang: String = "auto",
+    val dupWarnEnabled: Boolean = true,
+    val duplicateItem: MediaItem? = null,
+    val shuffle: Boolean = false,
+    val repeatMode: String = "off", // off | all | one
+    val sleepEndMs: Long = 0L,
+    val sleepEndTrack: Boolean = false,
+    val lyricsResult: LyricsResult = LyricsResult(),
+    val lyricsLoading: Boolean = false,
+    val playlists: List<UserPlaylist> = emptyList(),
+    val activePlaylistId: String? = null,
+    val syncedPlaylists: List<SyncedPlaylist> = emptyList(),
+    val history: List<HistoryEntry> = emptyList(),
+    val stats: UsageStats = UsageStats(),
+    val storage: StorageBreakdown = StorageBreakdown(),
+    val editTagTarget: MediaItem? = null,
+    val wifiServerRunning: Boolean = false,
+    val wifiServerUrl: String = "",
+    val wifiPullBusy: Boolean = false,
+    val wifiPullMessage: String = "",
+    val availableAudioTracks: List<Pair<Int, String>> = emptyList(),
+    val settingsOpen: Boolean = false,
+    val cacheSizeBytes: Long = 0L,
     val activeTab: Int = 0,
     val urlText: String = "",
     val detectedUrls: List<String> = emptyList(),
@@ -43,7 +78,15 @@ data class UiState(
     val previewTitle: String = "",
     val previewChannel: String = "",
     val previewThumbUrl: String? = null,
-    val mode: String = "video", // "video" | "audio"
+    val previewPlatform: PlatformInfo? = null,
+    val previewTrackCount: Int = 0,
+    // Search
+    val searchSource: String = "yt",
+    val searchLoading: Boolean = false,
+    val searchVisible: Boolean = false,
+    val searchResults: List<SearchResult> = emptyList(),
+    // Download options
+    val mode: String = "video",
     val videoFormat: String = "mp4",
     val videoQuality: String = "best",
     val audioFormat: String = "mp3",
@@ -52,16 +95,24 @@ data class UiState(
     val embedSubs: Boolean = false,
     val wholePlaylist: Boolean = false,
     val h264Compat: Boolean = true,
+    val sponsorBlock: Boolean = false,
+    val trimFrom: String = "",
+    val trimTo: String = "",
+    val wifiBlockedParams: DownloadParams? = null,
+    // Engine & queue
     val engineReady: Boolean = false,
     val ytdlpVersion: String = "…",
     val updateStatusKey: String = "upd_btn",
     val updatingYtDlp: Boolean = false,
     val downloading: Boolean = false,
     val stopping: Boolean = false,
-    val progress: Float = 0f, // 0f..1f, or < 0f for indeterminate
+    val progress: Float = 0f,
     val statusText: String = "",
     val statusIsError: Boolean = false,
     val lastDownloadedItem: MediaItem? = null,
+    val queue: List<QueuedDownload> = emptyList(),
+    val appUpdateTag: String? = null,
+    val appUpdateUrl: String? = null,
     // Library
     val libFilter: String = "all",
     val libQuery: String = "",
@@ -88,12 +139,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
     val libraryRepo = LibraryRepo(app)
 
-    private val initialLang = prefs.getString("lang", null)?.takeIf { I18n.LANGS.containsKey(it) }
-        ?: I18n.detectLang()
+    private val initialLangPref = prefs.getString("lang", I18n.LANG_AUTO)
+        ?.takeIf { it == I18n.LANG_AUTO || I18n.LANGS.containsKey(it) }
+        ?: I18n.LANG_AUTO
+    private val initialLang = if (initialLangPref == I18n.LANG_AUTO) I18n.detectLang() else initialLangPref
 
     private val _ui = MutableStateFlow(
         UiState(
+            langPref = initialLangPref,
             lang = initialLang,
+            themeId = prefs.getString("theme", "dark") ?: "dark",
+            iconId = prefs.getString("icon", "classic") ?: "classic",
+            wifiOnly = prefs.getBoolean("wifi_only", false),
+            gesturesEnabled = prefs.getBoolean("gestures", true),
+            resumeEnabled = prefs.getBoolean("resume_pos", true),
             mode = prefs.getString("mode", "video") ?: "video",
             videoFormat = prefs.getString("vfmt", "mp4") ?: "mp4",
             videoQuality = prefs.getString("vq", "best") ?: "best",
@@ -103,70 +162,172 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             embedSubs = prefs.getBoolean("subs", false),
             wholePlaylist = prefs.getBoolean("playlist", false),
             h264Compat = prefs.getBoolean("compat", true),
+            sponsorBlock = prefs.getBoolean("sponsorblock", false),
+            crossfadeSec = prefs.getInt("crossfade_sec", 0),
+            eqPreset = prefs.getString("eq_preset", "flat") ?: "flat",
+            eqBands = (prefs.getString("eq_bands", "0,0,0,0,0") ?: "0,0,0,0,0")
+                .split(",").mapNotNull { it.trim().toIntOrNull() }.let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) },
+            bassBoost = prefs.getInt("bass_boost", 0),
+            loudnorm = prefs.getBoolean("loudnorm", false),
+            autoLyrics = prefs.getBoolean("auto_lyrics", true),
+            cookiesLoaded = File(app.filesDir, "cookies.txt").exists(),
+            audioLang = prefs.getString("audio_lang", "auto") ?: "auto",
+            subLang = prefs.getString("sub_lang", "auto") ?: "auto",
+            dupWarnEnabled = prefs.getBoolean("dup_warn", true),
+            shuffle = prefs.getBoolean("shuffle", false),
+            repeatMode = prefs.getString("repeat_mode", "off") ?: "off",
             autoNext = prefs.getBoolean("autonext", true),
             statusText = I18n.tr(initialLang, "ready"),
         )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
 
-    val exoPlayer: ExoPlayer = ExoPlayer.Builder(app).build().apply {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
-        setAudioAttributes(attrs, true)
-        // Pause automatically when headphones unplug; never auto-resume on plug-in
-        setHandleAudioBecomingNoisy(true)
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val _playerFlow = MutableStateFlow<Player?>(null)
+    val playerFlow: StateFlow<Player?> = _playerFlow.asStateFlow()
+
+    private val mediaController: Player?
+        get() = _playerFlow.value
+
+    private var previewJob: Job? = null
+    private var searchJob: Job? = null
+    private var autoModeUrl: String? = null
+    private var lastSavedPosMs = 0L
+    private var listenAccumMs = 0L
+    private var crossfadeTriggeredFor: String? = null
+    private val wifiServer = WifiTransferServer(app, libraryRepo) {
+        reloadLibraryState()
     }
 
-    private var initJob: Job? = null
-    private var initialUpdateJob: Job? = null
-    private var previewJob: Job? = null
-    private var downloadJob: Job? = null
-    @Volatile
-    private var activeProcessId: String? = null
-    @Volatile
-    private var cancelRequested: Boolean = false
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val p = mediaController ?: return
+            _ui.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    positionMs = p.currentPosition.coerceAtLeast(0L),
+                )
+            }
+            if (!isPlaying) saveCurrentPosition()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val p = mediaController ?: return
+            val dur = p.duration.takeIf { it > 0L }
+                ?: (_ui.value.currentPlayerItem?.durationSec?.times(1000L) ?: 0L)
+            _ui.update { it.copy(durationMs = dur) }
+            if (playbackState == Player.STATE_ENDED) {
+                _ui.value.currentPlayerItem?.let { item ->
+                    viewModelScope.launch(Dispatchers.IO) {
+                        libraryRepo.updatePosition(item.id, 0L, dur)
+                        reloadLibraryState()
+                    }
+                }
+                if (_ui.value.sleepEndTrack) {
+                    _ui.update { it.copy(sleepEndTrack = false) }
+                    p.pause(); p.seekTo(0L); return
+                }
+                if (_ui.value.repeatMode == "one") {
+                    p.seekTo(0L); p.play(); return
+                }
+                if (_ui.value.autoNext) {
+                    stepQueue(1, fromAutoNext = true)
+                } else {
+                    p.pause()
+                    p.seekTo(0L)
+                }
+            }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val hasText = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+            val aTracks = mutableListOf<Pair<Int, String>>()
+            tracks.groups.forEachIndexed { idx, g ->
+                if (g.type == C.TRACK_TYPE_AUDIO && g.length > 0) {
+                    val fmt = g.getTrackFormat(0)
+                    val label = fmt.language?.uppercase(Locale.ROOT) ?: fmt.label ?: "Track ${idx + 1}"
+                    aTracks.add(idx to label)
+                }
+            }
+            _ui.update { it.copy(hasSubtitles = hasText, availableAudioTracks = aTracks) }
+        }
+    }
 
     init {
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                _ui.update {
-                    it.copy(
-                        isPlaying = isPlaying,
-                        positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+        DownloadManager.ensureInit(app, libraryRepo)
+        connectMediaSession()
+
+        viewModelScope.launch {
+            DownloadManager.state.collect { ds ->
+                _ui.update { cur ->
+                    cur.copy(
+                        engineReady = ds.engineReady,
+                        ytdlpVersion = ds.ytdlpVersion,
+                        updateStatusKey = ds.updateStatusKey,
+                        updatingYtDlp = ds.updatingYtDlp,
+                        downloading = ds.downloading,
+                        stopping = ds.stopping,
+                        progress = ds.progress,
+                        statusText = ds.statusText.ifBlank { I18n.tr(cur.lang, "ready") },
+                        statusIsError = ds.statusIsError,
+                        lastDownloadedItem = ds.lastDownloadedItem,
+                        queue = ds.queue,
                     )
                 }
             }
+        }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                val dur = exoPlayer.duration.takeIf { it > 0L }
-                    ?: (_ui.value.currentPlayerItem?.durationSec?.times(1000L) ?: 0L)
-                _ui.update { it.copy(durationMs = dur) }
-                if (playbackState == Player.STATE_ENDED) {
-                    if (_ui.value.autoNext) {
-                        stepQueue(1, fromAutoNext = true)
-                    } else {
-                        exoPlayer.pause()
-                        exoPlayer.seekTo(0L)
-                    }
-                }
+        viewModelScope.launch {
+            DownloadManager.libraryChanged.collect {
+                reloadLibraryState()
             }
+        }
 
-            override fun onTracksChanged(tracks: Tracks) {
-                val hasText = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
-                _ui.update { it.copy(hasSubtitles = hasText) }
-            }
-        })
-
-        // Position poller while playing
         viewModelScope.launch {
             while (isActive) {
-                if (_ui.value.currentPlayerItem != null && exoPlayer.isPlaying) {
-                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = exoPlayer.duration.takeIf { it > 0L }
-                        ?: (_ui.value.currentPlayerItem?.durationSec?.times(1000L) ?: 0L)
+                val p = mediaController
+                val cur = _ui.value.currentPlayerItem
+                if (p != null && cur != null && p.isPlaying) {
+                    val pos = p.currentPosition.coerceAtLeast(0L)
+                    val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
                     _ui.update { it.copy(positionMs = pos, durationMs = dur) }
+                    if (_ui.value.resumeEnabled && dur >= 60_000L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
+                        lastSavedPosMs = pos
+                        viewModelScope.launch(Dispatchers.IO) { libraryRepo.updatePosition(cur.id, pos, dur) }
+                    }
+                    // Sleep timer countdown
+                    val se = _ui.value.sleepEndMs
+                    if (se > 0L && System.currentTimeMillis() >= se) {
+                        _ui.update { it.copy(sleepEndMs = 0L) }
+                        p.pause()
+                    }
+                    // Listening statistics accumulator (15s flush)
+                    listenAccumMs += 250L
+                    if (listenAccumMs >= 15_000L) {
+                        val secs = listenAccumMs / 1000L
+                        listenAccumMs = 0L
+                        viewModelScope.launch(Dispatchers.IO) { libraryRepo.recordPlayStats(cur.channel, secs) }
+                    }
+                    // Optional Crossfade volume ramp (only when crossfadeSec > 0)
+                    val cfSec = _ui.value.crossfadeSec
+                    if (cur.kind == "audio" && cfSec > 0 && dur > (cfSec * 2_000L)) {
+                        val remainMs = dur - pos
+                        val cfMs = cfSec * 1_000L
+                        if (remainMs in 1..cfMs) {
+                            val vol = (remainMs.toFloat() / cfMs.toFloat()).coerceIn(0.05f, 1f)
+                            p.volume = vol
+                            if (remainMs <= 350L && crossfadeTriggeredFor != cur.id) {
+                                crossfadeTriggeredFor = cur.id
+                                stepQueue(1, fromAutoNext = true)
+                            }
+                        } else if (pos < cfMs) {
+                            p.volume = (pos.toFloat() / cfMs.toFloat()).coerceIn(0.15f, 1f)
+                        } else if (p.volume < 0.99f) {
+                            p.volume = 1f
+                        }
+                    } else if (p.volume < 0.99f) {
+                        p.volume = 1f
+                    }
                     delay(250L)
                 } else {
                     delay(500L)
@@ -175,90 +336,407 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
 
         reloadLibraryState()
-        initEngine()
+        refreshCacheSize()
+        checkAppUpdate()
     }
 
-    private fun initEngine() {
-        initJob = viewModelScope.launch(Dispatchers.IO) {
-            try {
-                YoutubeDL.getInstance().init(app)
-                FFmpeg.getInstance().init(app)
-                val ver = readYtDlpVersion()
-                _ui.update {
-                    it.copy(
-                        engineReady = true,
-                        ytdlpVersion = ver,
-                    )
+    private fun connectMediaSession() {
+        val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                runCatching {
+                    val ctrl = future.get()
+                    ctrl.addListener(playerListener)
+                    _playerFlow.value = ctrl
                 }
-                val lastCheck = prefs.getLong("last_ytdlp_update", 0L)
-                val now = System.currentTimeMillis()
-                if (lastCheck == 0L || now - lastCheck > 24L * 3600_000L) {
-                    initialUpdateJob = launch(Dispatchers.IO) {
-                        performYtDlpUpdate(silentIfCurrent = lastCheck != 0L)
-                    }
-                }
-            } catch (e: Exception) {
-                _ui.update {
-                    it.copy(
-                        engineReady = false,
-                        statusIsError = true,
-                        statusText = e.localizedMessage ?: "Engine init error",
-                    )
-                }
-            }
-        }
+            },
+            ContextCompat.getMainExecutor(app),
+        )
     }
 
-    private fun readYtDlpVersion(): String {
-        return YoutubeDL.getInstance().version(app)?.takeIf { it.isNotBlank() }
-            ?: YoutubeDL.getInstance().versionName(app)?.takeIf { it.isNotBlank() }
-            ?: "2025.11+"
-    }
-
-    fun manualUpdateYtDlp() {
-        if (_ui.value.updatingYtDlp || _ui.value.downloading) return
+    private fun saveCurrentPosition() {
+        val p = mediaController ?: return
+        val cur = _ui.value.currentPlayerItem ?: return
+        if (!_ui.value.resumeEnabled) return
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
+        lastSavedPosMs = pos
         viewModelScope.launch(Dispatchers.IO) {
-            initJob?.join()
-            performYtDlpUpdate(silentIfCurrent = false)
+            libraryRepo.updatePosition(cur.id, pos, dur)
+            reloadLibraryState()
         }
     }
 
-    private suspend fun performYtDlpUpdate(silentIfCurrent: Boolean) {
-        _ui.update { it.copy(updatingYtDlp = true, updateStatusKey = "upd_checking") }
-        try {
-            val status = YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
-            prefs.edit().putLong("last_ytdlp_update", System.currentTimeMillis()).apply()
-            val ver = readYtDlpVersion()
-            val key = when (status) {
-                YoutubeDL.UpdateStatus.DONE -> "upd_ready"
-                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> if (silentIfCurrent) "upd_btn" else "upd_latest"
-                else -> "upd_btn"
-            }
-            _ui.update {
-                it.copy(
-                    updatingYtDlp = false,
-                    ytdlpVersion = ver,
-                    updateStatusKey = key,
-                )
-            }
-        } catch (_: Exception) {
-            _ui.update {
-                it.copy(
-                    updatingYtDlp = false,
-                    updateStatusKey = if (silentIfCurrent) "upd_btn" else "upd_fail",
-                )
+    private fun checkAppUpdate() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL("https://api.github.com/repos/shemeliakroman/savenook/releases/latest")
+                    .openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("User-Agent", "SaveNook/${BuildConfig.VERSION_NAME}")
+                }
+                if (conn.responseCode !in 200..299) return@runCatching
+                val json = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                val tag = json.optString("tag_name", "").trim()
+                val htmlUrl = json.optString("html_url", "").trim()
+                if (tag.isNotBlank() && htmlUrl.isNotBlank() && isNewerVersion(tag, BuildConfig.VERSION_NAME)) {
+                    _ui.update { it.copy(appUpdateTag = tag, appUpdateUrl = htmlUrl) }
+                }
             }
         }
     }
 
-    fun setLang(code: String) {
-        if (!I18n.LANGS.containsKey(code)) return
-        prefs.edit().putString("lang", code).apply()
+    private fun isNewerVersion(remote: String, local: String): Boolean {
+        val r = Regex("\\d+").findAll(remote).map { it.value.toIntOrNull() ?: 0 }.toList()
+        val l = Regex("\\d+").findAll(local).map { it.value.toIntOrNull() ?: 0 }.toList()
+        val n = maxOf(r.size, l.size)
+        for (i in 0 until n) {
+            val rv = r.getOrElse(i) { 0 }
+            val lv = l.getOrElse(i) { 0 }
+            if (rv != lv) return rv > lv
+        }
+        return false
+    }
+
+    fun manualUpdateYtDlp() = DownloadManager.manualUpdateYtDlp()
+
+    // Settings
+    fun setSettingsOpen(open: Boolean) {
+        _ui.update { it.copy(settingsOpen = open) }
+        if (open) {
+            refreshCacheSize()
+            refreshDataStats()
+        }
+    }
+
+    fun setCrossfadeSec(sec: Int) {
+        val v = if (sec in listOf(0, 2, 3, 4, 5)) sec else 0
+        prefs.edit().putInt("crossfade_sec", v).apply()
+        _ui.update { it.copy(crossfadeSec = v) }
+        if (v == 0) mediaController?.volume = 1f
+    }
+
+    fun setEqPreset(preset: String) {
+        val bands = AudioFxController.EQ_PRESETS[preset]?.toList() ?: _ui.value.eqBands
+        prefs.edit().putString("eq_preset", preset).putString("eq_bands", bands.joinToString(",")).apply()
+        _ui.update { it.copy(eqPreset = preset, eqBands = bands) }
+        AudioFxController.apply(bands.toIntArray(), _ui.value.bassBoost)
+    }
+
+    fun setEqBand(index: Int, db: Int) {
+        val next = _ui.value.eqBands.toMutableList()
+        if (index !in next.indices) return
+        next[index] = db.coerceIn(-12, 12)
+        prefs.edit().putString("eq_preset", "custom").putString("eq_bands", next.joinToString(",")).apply()
+        _ui.update { it.copy(eqPreset = "custom", eqBands = next) }
+        AudioFxController.apply(next.toIntArray(), _ui.value.bassBoost)
+    }
+
+    fun setBassBoost(pct: Int) {
+        val v = pct.coerceIn(0, 100)
+        prefs.edit().putInt("bass_boost", v).apply()
+        _ui.update { it.copy(bassBoost = v) }
+        AudioFxController.apply(_ui.value.eqBands.toIntArray(), v)
+    }
+
+    fun toggleLoudnorm() {
+        val next = !_ui.value.loudnorm
+        prefs.edit().putBoolean("loudnorm", next).apply()
+        _ui.update { it.copy(loudnorm = next) }
+    }
+
+    fun toggleAutoLyrics() {
+        val next = !_ui.value.autoLyrics
+        prefs.edit().putBoolean("auto_lyrics", next).apply()
+        _ui.update { it.copy(autoLyrics = next) }
+    }
+
+    fun toggleDupWarn() {
+        val next = !_ui.value.dupWarnEnabled
+        prefs.edit().putBoolean("dup_warn", next).apply()
+        _ui.update { it.copy(dupWarnEnabled = next) }
+    }
+
+    fun setAudioLang(code: String) {
+        prefs.edit().putString("audio_lang", code).apply()
+        _ui.update { it.copy(audioLang = code) }
+    }
+
+    fun setSubLang(code: String) {
+        prefs.edit().putString("sub_lang", code).apply()
+        _ui.update { it.copy(subLang = code) }
+    }
+
+    fun importCookiesUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                app.contentResolver.openInputStream(uri)?.use { ins ->
+                    File(app.filesDir, "cookies.txt").outputStream().use { fos -> ins.copyTo(fos) }
+                }
+                _ui.update { it.copy(cookiesLoaded = File(app.filesDir, "cookies.txt").exists()) }
+            }
+        }
+    }
+
+    fun clearCookies() {
+        runCatching { File(app.filesDir, "cookies.txt").delete() }
+        _ui.update { it.copy(cookiesLoaded = false) }
+    }
+
+    fun refreshDataStats() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val st = libraryRepo.getStats()
+            val store = libraryRepo.storageBreakdown()
+            val hist = libraryRepo.listHistory()
+            val pls = libraryRepo.listPlaylists()
+            val sps = libraryRepo.listSyncedPlaylists()
+            _ui.update {
+                it.copy(stats = st, storage = store, history = hist, playlists = pls, syncedPlaylists = sps)
+            }
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.clearHistory()
+            _ui.update { it.copy(history = emptyList()) }
+        }
+    }
+
+    fun toggleShuffle() {
+        val next = !_ui.value.shuffle
+        prefs.edit().putBoolean("shuffle", next).apply()
+        _ui.update { it.copy(shuffle = next) }
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_ui.value.repeatMode) {
+            "off" -> "all"
+            "all" -> "one"
+            else -> "off"
+        }
+        prefs.edit().putString("repeat_mode", next).apply()
+        _ui.update { it.copy(repeatMode = next) }
+    }
+
+    fun setSleepTimer(minutes: Int, endOfTrack: Boolean = false) {
+        val endMs = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0L
+        _ui.update { it.copy(sleepEndMs = endMs, sleepEndTrack = endOfTrack) }
+    }
+
+    fun toggleFavorite(item: MediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.toggleFavorite(item.id)
+            reloadLibraryState()
+        }
+    }
+
+    fun createPlaylist(name: String, attachItemId: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pl = libraryRepo.createPlaylist(name)
+            if (pl != null && attachItemId != null) libraryRepo.toggleItemInPlaylist(pl.id, attachItemId)
+            val pls = libraryRepo.listPlaylists()
+            _ui.update { it.copy(playlists = pls, activePlaylistId = pl?.id ?: it.activePlaylistId) }
+            reloadLibraryState()
+        }
+    }
+
+    fun setActivePlaylist(id: String?) {
+        _ui.update { it.copy(activePlaylistId = id) }
+        reloadLibraryState()
+    }
+
+    fun toggleItemInPlaylist(plId: String, itemId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.toggleItemInPlaylist(plId, itemId)
+            reloadLibraryState()
+            _ui.update { it.copy(playlists = libraryRepo.listPlaylists()) }
+        }
+    }
+
+    fun openTagEditor(item: MediaItem?) = _ui.update { it.copy(editTagTarget = item) }
+
+    fun saveItemTags(id: String, title: String, channel: String) {
+        _ui.update { it.copy(editTagTarget = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.editItemMetadata(id, title, channel)
+            reloadLibraryState()
+        }
+    }
+
+    fun addSyncedPlaylist(title: String, url: String) {
+        val s = _ui.value
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.addSyncedPlaylist(title, url, s.mode, if (s.mode == "audio") s.audioFormat else s.videoFormat, if (s.mode == "audio") s.audioQuality else s.videoQuality)
+            _ui.update { it.copy(syncedPlaylists = libraryRepo.listSyncedPlaylists()) }
+        }
+    }
+
+    fun removeSyncedPlaylist(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.removeSyncedPlaylist(id)
+            _ui.update { it.copy(syncedPlaylists = libraryRepo.listSyncedPlaylists()) }
+        }
+    }
+
+    fun syncPlaylistNow(sp: SyncedPlaylist) {
+        val arch = libraryRepo.archiveFile(sp.id).absolutePath
+        val p = DownloadParams(
+            urls = listOf(sp.url),
+            mode = sp.mode,
+            videoFormat = if (sp.mode == "video") sp.format else _ui.value.videoFormat,
+            videoQuality = if (sp.mode == "video") sp.quality else _ui.value.videoQuality,
+            audioFormat = if (sp.mode == "audio") sp.format else _ui.value.audioFormat,
+            audioQuality = if (sp.mode == "audio") sp.quality else _ui.value.audioQuality,
+            embedThumbTags = true,
+            embedSubs = false,
+            wholePlaylist = true,
+            h264Compat = _ui.value.h264Compat,
+            lang = _ui.value.lang,
+            previewTitle = sp.title,
+            previewChannel = "",
+            archiveFilePath = arch,
+        )
+        DownloadManager.enqueueOrStart(app, p, _ui.value.wifiOnly, bypassWifi = false)
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.markSynced(sp.id)
+            _ui.update { it.copy(syncedPlaylists = libraryRepo.listSyncedPlaylists()) }
+        }
+    }
+
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val json = libraryRepo.exportBackupJson()
+                app.contentResolver.openOutputStream(uri)?.use { it.write(json.encodeToByteArray()) }
+            }
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val raw = app.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return@runCatching
+                libraryRepo.importBackupJson(raw)
+                refreshDataStats()
+                reloadLibraryState()
+            }
+        }
+    }
+
+    fun toggleWifiServer() {
+        if (wifiServer.isRunning) {
+            wifiServer.stop()
+            _ui.update { it.copy(wifiServerRunning = false, wifiServerUrl = "") }
+        } else {
+            val u = wifiServer.start()
+            _ui.update { it.copy(wifiServerRunning = true, wifiServerUrl = u) }
+        }
+    }
+
+    fun pullFromPcUrl(rawUrl: String) {
+        val url = rawUrl.trim()
+        if (!url.startsWith("http")) return
+        _ui.update { it.copy(wifiPullBusy = true, wifiPullMessage = "…") }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val items = WifiTransferServer.fetchRemoteItems(url)
+                var got = 0
+                for (r in items.take(30)) {
+                    if (WifiTransferServer.downloadRemoteItem(app, url, r, libraryRepo) != null) got++
+                }
+                reloadLibraryState()
+                _ui.update { it.copy(wifiPullBusy = false, wifiPullMessage = "OK ($got / ${items.size})") }
+            } catch (e: Exception) {
+                _ui.update { it.copy(wifiPullBusy = false, wifiPullMessage = e.localizedMessage ?: "Error") }
+            }
+        }
+    }
+
+    fun loadLyricsForCurrent(force: Boolean = false) {
+        val item = _ui.value.currentPlayerItem ?: return
+        if (!force && !_ui.value.autoLyrics) return
+        _ui.update { it.copy(lyricsLoading = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = LyricsRepo.getLyrics(app, item, fetchOnline = force || _ui.value.autoLyrics)
+            _ui.update {
+                if (it.currentPlayerItem?.id == item.id) it.copy(lyricsResult = res, lyricsLoading = false)
+                else it.copy(lyricsLoading = false)
+            }
+        }
+    }
+
+    fun selectAudioTrack(groupIndex: Int) {
+        val p = mediaController ?: return
+        val g = p.currentTracks.groups.getOrNull(groupIndex) ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setOverrideForType(androidx.media3.common.TrackSelectionOverride(g.mediaTrackGroup, 0))
+            .build()
+    }
+
+    fun setTheme(themeId: String) {
+        prefs.edit().putString("theme", themeId).apply()
+        _ui.update { it.copy(themeId = themeId) }
+    }
+
+    fun setIcon(iconId: String) {
+        prefs.edit().putString("icon", iconId).apply()
+        _ui.update { it.copy(iconId = iconId) }
+        runCatching { AppIconManager.applyIcon(app, iconId) }
+    }
+
+    fun toggleWifiOnly() {
+        val next = !_ui.value.wifiOnly
+        prefs.edit().putBoolean("wifi_only", next).apply()
+        _ui.update { it.copy(wifiOnly = next) }
+    }
+
+    fun toggleGestures() {
+        val next = !_ui.value.gesturesEnabled
+        prefs.edit().putBoolean("gestures", next).apply()
+        _ui.update { it.copy(gesturesEnabled = next) }
+    }
+
+    fun toggleResumeEnabled() {
+        val next = !_ui.value.resumeEnabled
+        prefs.edit().putBoolean("resume_pos", next).apply()
+        _ui.update { it.copy(resumeEnabled = next) }
+    }
+
+    fun toggleSponsorBlock() {
+        val next = !_ui.value.sponsorBlock
+        prefs.edit().putBoolean("sponsorblock", next).apply()
+        _ui.update { it.copy(sponsorBlock = next) }
+    }
+
+    fun refreshCacheSize() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val sz = libraryRepo.cacheStatsBytes()
+            _ui.update { it.copy(cacheSizeBytes = sz) }
+        }
+    }
+
+    fun clearCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            libraryRepo.clearYtDlpCache()
+            val sz = libraryRepo.cacheStatsBytes()
+            _ui.update { it.copy(cacheSizeBytes = sz) }
+        }
+    }
+
+    fun setLang(prefCode: String) {
+        if (prefCode != I18n.LANG_AUTO && !I18n.LANGS.containsKey(prefCode)) return
+        prefs.edit().putString("lang", prefCode).apply()
+        val resolved = if (prefCode == I18n.LANG_AUTO) I18n.detectLang() else prefCode
         _ui.update { cur ->
             val updateReadyStatus = !cur.downloading && !cur.statusIsError
             cur.copy(
-                lang = code,
-                statusText = if (updateReadyStatus) I18n.tr(code, "ready") else cur.statusText,
+                langPref = prefCode,
+                lang = resolved,
+                statusText = if (updateReadyStatus) I18n.tr(resolved, "ready") else cur.statusText,
             )
         }
     }
@@ -272,74 +750,99 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (shared.isNullOrBlank()) return
         val urls = extractUrls(shared)
         val newText = if (urls.isNotEmpty()) urls.joinToString("\n") else shared.trim()
-        _ui.update { it.copy(activeTab = 0) }
+        _ui.update { it.copy(activeTab = 0, settingsOpen = false) }
         onUrlChanged(newText)
+    }
+
+    fun playItemById(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val item = libraryRepo.get(id) ?: return@launch
+            reloadLibraryState()
+            viewModelScope.launch(Dispatchers.Main) {
+                setActiveTab(1)
+                playItem(item)
+            }
+        }
     }
 
     fun onUrlChanged(text: String) {
         val urls = extractUrls(text)
-        _ui.update {
-            it.copy(
+        val singlePlat = if (urls.size == 1) PlatformResolver.detectPlatform(urls.first()) else null
+        val prevSingle = _ui.value.detectedUrls.firstOrNull()
+        val urlChanged = urls.firstOrNull() != prevSingle
+
+        if (urls.isEmpty()) autoModeUrl = null
+
+        _ui.update { cur ->
+            val shouldAutoAudio = singlePlat != null && singlePlat.preferAudio &&
+                autoModeUrl != urls.first() && !cur.downloading
+            if (shouldAutoAudio) {
+                autoModeUrl = urls.first()
+                prefs.edit().putString("mode", "audio").apply()
+            }
+            cur.copy(
                 urlText = text,
                 detectedUrls = urls,
-                previewTitle = if (urls.isEmpty()) "" else it.previewTitle,
-                previewChannel = if (urls.isEmpty()) "" else it.previewChannel,
-                previewThumbUrl = if (urls.isEmpty()) null else it.previewThumbUrl,
+                mode = if (shouldAutoAudio) "audio" else cur.mode,
+                searchVisible = if (urls.isNotEmpty()) false else cur.searchVisible,
+                previewPlatform = singlePlat,
+                previewTrackCount = if (urlChanged) 0 else cur.previewTrackCount,
+                previewTitle = if (urls.isEmpty() || urlChanged) "" else cur.previewTitle,
+                previewChannel = if (urls.isEmpty() || urlChanged) "" else cur.previewChannel,
+                previewThumbUrl = if (urls.isEmpty() || urlChanged) null else cur.previewThumbUrl,
                 previewLoading = urls.size == 1,
             )
         }
+
         previewJob?.cancel()
         if (urls.size == 1) {
             val targetUrl = urls.first()
             previewJob = viewModelScope.launch(Dispatchers.IO) {
-                delay(280L)
-                fetchOembedPreview(targetUrl)
-            }
-        } else {
-            _ui.update {
-                it.copy(
-                    previewLoading = false,
-                    previewTitle = "",
-                    previewChannel = "",
-                    previewThumbUrl = urls.firstOrNull()?.let { u ->
-                        LibraryRepo.extractYtId(u)?.let { id -> "https://i.ytimg.com/vi/$id/mqdefault.jpg" }
-                    },
-                )
+                delay(240L)
+                val fp = PlatformResolver.fetchFastPreview(targetUrl)
+                if (fp != null) {
+                    fp.spotify?.let { DownloadManager.cacheSpotifyCollection(targetUrl, it) }
+                    _ui.update { cur ->
+                        if (cur.detectedUrls.firstOrNull() != targetUrl) cur
+                        else cur.copy(
+                            previewLoading = false,
+                            previewPlatform = fp.platform,
+                            previewTitle = fp.title,
+                            previewChannel = fp.channel,
+                            previewThumbUrl = fp.thumbUrl ?: fp.thumbFallbackUrl,
+                            previewTrackCount = fp.trackCount,
+                        )
+                    }
+                } else {
+                    _ui.update { cur ->
+                        if (cur.detectedUrls.firstOrNull() != targetUrl) cur
+                        else cur.copy(previewLoading = false)
+                    }
+                }
+                if (!PlatformResolver.isMusicResolverUrl(targetUrl) && !_ui.value.wholePlaylist) {
+                    DownloadManager.prefetchUrl(targetUrl)
+                }
             }
         }
     }
 
-    private fun fetchOembedPreview(url: String) {
-        var title = ""
-        var author = ""
-        var thumb: String? = LibraryRepo.extractYtId(url)?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
-        try {
-            val enc = URLEncoder.encode(url, "UTF-8")
-            val api = "https://www.youtube.com/oembed?format=json&url=$enc"
-            val conn = (URL(api).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "YT Downloader/2.4")
-            }
-            if (conn.responseCode in 200..299) {
-                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                val json = JSONObject(body)
-                title = json.optString("title", "")
-                author = json.optString("author_name", "")
-                json.optString("thumbnail_url", "").takeIf { it.isNotBlank() }?.let { thumb = it }
-            }
-        } catch (_: Exception) {
-        }
-        _ui.update { cur ->
-            if (cur.detectedUrls.firstOrNull() != url) cur
-            else cur.copy(
-                previewLoading = false,
-                previewTitle = title,
-                previewChannel = author,
-                previewThumbUrl = thumb,
-            )
+    // In-app search
+    fun runSearch(source: String? = null) {
+        val query = _ui.value.urlText.trim()
+        if (query.isBlank() || extractUrls(query).isNotEmpty()) return
+        val src = source ?: _ui.value.searchSource
+        _ui.update { it.copy(searchSource = src, searchVisible = true, searchLoading = true, searchResults = emptyList()) }
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
+            val res = DownloadManager.searchMedia(query, src)
+            _ui.update { it.copy(searchLoading = false, searchResults = res) }
         }
     }
+
+    fun hideSearch() = _ui.update { it.copy(searchVisible = false) }
+
+    fun setTrimFrom(v: String) = _ui.update { it.copy(trimFrom = v) }
+    fun setTrimTo(v: String) = _ui.update { it.copy(trimTo = v) }
 
     fun setMode(mode: String) {
         prefs.edit().putString("mode", mode).apply()
@@ -390,303 +893,69 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(h264Compat = next) }
     }
 
-    fun startDownload() {
+    fun startDownload(bypassWifi: Boolean = false, ignoreDuplicate: Boolean = false) {
         val snap = _ui.value
-        if (snap.downloading) return
         val urls = extractUrls(snap.urlText)
         if (urls.isEmpty()) {
-            _ui.update {
-                it.copy(
-                    statusIsError = true,
-                    statusText = I18n.tr(it.lang, "bad_url"),
-                )
-            }
+            if (snap.urlText.isNotBlank()) runSearch()
+            else DownloadManager.setStatusMessage(I18n.tr(snap.lang, "bad_url"), isError = true)
             return
         }
-
-        cancelRequested = false
-        _ui.update {
-            it.copy(
-                downloading = true,
-                stopping = false,
-                progress = -1f,
-                statusIsError = false,
-                lastDownloadedItem = null,
-                statusText = I18n.tr(it.lang, "init_engine"),
-            )
+        if (!ignoreDuplicate && snap.dupWarnEnabled && urls.size == 1) {
+            val dup = libraryRepo.findDuplicate(urls.first())
+            if (dup != null) {
+                _ui.update { it.copy(duplicateItem = dup) }
+                return
+            }
         }
-
-        downloadJob = viewModelScope.launch(Dispatchers.IO) {
-            initJob?.join()
-            if (prefs.getLong("last_ytdlp_update", 0L) == 0L) {
-                initialUpdateJob?.let { job ->
-                    if (job.isActive) {
-                        withTimeoutOrNull(25_000L) { job.join() }
-                    }
-                }
-            }
-
-            if (!_ui.value.engineReady) {
-                _ui.update {
-                    it.copy(
-                        downloading = false,
-                        stopping = false,
-                        progress = 0f,
-                        statusIsError = true,
-                    )
-                }
-                return@launch
-            }
-
-            val curSnap = _ui.value
-            val stagingRoot = File(app.getExternalFilesDir("staging") ?: app.filesDir, "jobs").apply { mkdirs() }
-            var okUrls = 0
-            val savedItems = mutableListOf<MediaItem>()
-            var lastErrorMsg: String? = null
-
-            for ((index, targetUrl) in urls.withIndex()) {
-                if (cancelRequested) break
-                val prefix = if (urls.size > 1) "[${index + 1}/${urls.size}] " else ""
-                val jobDir = File(stagingRoot, "job_${System.currentTimeMillis()}_$index").apply { mkdirs() }
-                val procId = "dl_${System.currentTimeMillis()}_$index"
-                activeProcessId = procId
-
-                _ui.update {
-                    it.copy(
-                        progress = -1f,
-                        statusText = prefix + I18n.tr(it.lang, "getting_info"),
-                    )
-                }
-
-                try {
-                    val req = buildYtDlpRequest(targetUrl, jobDir, curSnap)
-                    YoutubeDL.getInstance().execute(
-                        request = req,
-                        processId = procId,
-                        redirectErrorStream = false,
-                        callback = { pct, etaSec, line ->
-                            val lang = _ui.value.lang
-                            val lower = line.lowercase(Locale.ROOT)
-                            if (lower.contains("[merger]") || lower.contains("[extractaudio]") || lower.contains("[embedthumbnail]") || lower.contains("[metadata]")) {
-                                _ui.update {
-                                    it.copy(
-                                        progress = -1f,
-                                        statusText = prefix + I18n.tr(lang, "processing"),
-                                    )
-                                }
-                            } else if (pct >= 0f) {
-                                val clamped = (pct / 100f).coerceIn(0f, 1f)
-                                val etaStr = formatEta(etaSec)
-                                _ui.update {
-                                    it.copy(
-                                        progress = clamped,
-                                        statusText = I18n.tr(
-                                            lang,
-                                            "dl_progress",
-                                            "prefix" to prefix,
-                                            "pct" to pct.toInt().coerceIn(0, 100),
-                                            "eta" to etaStr,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    )
-
-                    val produced = jobDir.walkTopDown()
-                        .filter { f ->
-                            f.isFile &&
-                                !f.name.endsWith(".part") &&
-                                !f.name.endsWith(".ytdl") &&
-                                LibraryRepo.MEDIA_EXTS.contains(f.extension.lowercase(Locale.ROOT))
-                        }
-                        .sortedBy { it.lastModified() }
-                        .toList()
-
-                    if (produced.isNotEmpty()) {
-                        val useSingleHints = urls.size == 1 && produced.size == 1 && !curSnap.wholePlaylist
-                        for (f in produced) {
-                            val item = libraryRepo.importDownloadedFile(
-                                stagingFile = f,
-                                mode = curSnap.mode,
-                                hintTitle = if (useSingleHints) curSnap.previewTitle else null,
-                                hintChannel = if (useSingleHints) curSnap.previewChannel else null,
-                                sourceUrl = targetUrl,
-                            )
-                            if (item != null) savedItems.add(item)
-                        }
-                        okUrls++
-                    } else {
-                        lastErrorMsg = I18n.tr(_ui.value.lang, "no_files")
-                    }
-                } catch (_: YoutubeDL.CanceledException) {
-                    cancelRequested = true
-                } catch (_: InterruptedException) {
-                    cancelRequested = true
-                } catch (e: YoutubeDLException) {
-                    if (!cancelRequested) {
-                        lastErrorMsg = mapFriendlyError(_ui.value.lang, e.message ?: "")
-                    }
-                } catch (e: Exception) {
-                    if (!cancelRequested) {
-                        lastErrorMsg = mapFriendlyError(_ui.value.lang, e.message ?: "")
-                    }
-                } finally {
-                    activeProcessId = null
-                    runCatching { jobDir.deleteRecursively() }
-                }
-            }
-
-            reloadLibraryState()
-            val lang = _ui.value.lang
-            when {
-                cancelRequested -> {
-                    _ui.update {
-                        it.copy(
-                            downloading = false,
-                            stopping = false,
-                            progress = 0f,
-                            statusIsError = false,
-                            statusText = I18n.tr(lang, "cancelled"),
-                        )
-                    }
-                }
-                savedItems.isNotEmpty() && okUrls == urls.size -> {
-                    _ui.update {
-                        it.copy(
-                            downloading = false,
-                            stopping = false,
-                            progress = 1f,
-                            statusIsError = false,
-                            lastDownloadedItem = savedItems.last(),
-                            statusText = I18n.tr(lang, "done_n_files", "n" to savedItems.size),
-                        )
-                    }
-                }
-                savedItems.isNotEmpty() -> {
-                    _ui.update {
-                        it.copy(
-                            downloading = false,
-                            stopping = false,
-                            progress = 1f,
-                            statusIsError = true,
-                            lastDownloadedItem = savedItems.last(),
-                            statusText = I18n.tr(lang, "partial", "ok" to okUrls, "total" to urls.size),
-                        )
-                    }
-                }
-                else -> {
-                    _ui.update {
-                        it.copy(
-                            downloading = false,
-                            stopping = false,
-                            progress = 0f,
-                            statusIsError = true,
-                            statusText = lastErrorMsg ?: I18n.tr(lang, "no_files"),
-                        )
-                    }
-                }
-            }
+        val ckFile = File(app.filesDir, "cookies.txt")
+        val params = DownloadParams(
+            urls = urls,
+            mode = snap.mode,
+            videoFormat = snap.videoFormat,
+            videoQuality = snap.videoQuality,
+            audioFormat = snap.audioFormat,
+            audioQuality = snap.audioQuality,
+            embedThumbTags = snap.embedThumbTags,
+            embedSubs = snap.embedSubs,
+            wholePlaylist = snap.wholePlaylist,
+            h264Compat = snap.h264Compat,
+            lang = snap.lang,
+            previewTitle = snap.previewTitle,
+            previewChannel = snap.previewChannel,
+            trimFrom = snap.trimFrom,
+            trimTo = snap.trimTo,
+            sponsorBlock = snap.sponsorBlock,
+            loudnorm = snap.loudnorm,
+            cookiesFilePath = if (ckFile.exists()) ckFile.absolutePath else null,
+            audioLang = snap.audioLang,
+            subLang = snap.subLang,
+        )
+        val ok = DownloadManager.enqueueOrStart(app, params, snap.wifiOnly, bypassWifi)
+        if (!ok) {
+            _ui.update { it.copy(wifiBlockedParams = params) }
+        } else if (snap.downloading) {
+            onUrlChanged("")
         }
     }
 
-    fun cancelDownload() {
-        if (!_ui.value.downloading) return
-        cancelRequested = true
-        _ui.update {
-            it.copy(
-                stopping = true,
-                statusText = I18n.tr(it.lang, "stopping"),
-            )
-        }
-        val pid = activeProcessId
-        viewModelScope.launch(Dispatchers.IO) {
-            if (pid != null) {
-                runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
-            }
-        }
+    fun dismissDuplicate() = _ui.update { it.copy(duplicateItem = null) }
+
+    fun confirmCellularDownload() {
+        val p = _ui.value.wifiBlockedParams ?: return
+        _ui.update { it.copy(wifiBlockedParams = null) }
+        DownloadManager.enqueueOrStart(app, p, wifiOnly = false, bypassWifi = true)
     }
 
-    private fun buildYtDlpRequest(url: String, jobDir: File, snap: UiState): YoutubeDLRequest {
-        val req = YoutubeDLRequest(url)
-        req.addOption("--ignore-config")
-        req.addOption("--no-mtime")
-        req.addOption("--newline")
-        req.addOption("--concurrent-fragments", 4)
-        req.addOption("-o", "${jobDir.absolutePath}/%(title).120B [%(id)s].%(ext)s")
-        if (snap.wholePlaylist) {
-            req.addOption("--yes-playlist")
-        } else {
-            req.addOption("--no-playlist")
-        }
-
-        if (snap.mode == "video") {
-            val fmt = snap.videoFormat.lowercase(Locale.ROOT)
-            val fmtExpr = if (fmt == "webm") {
-                "bv*[ext=webm]+ba[ext=webm]/b[ext=webm]/bv*+ba/b"
-            } else {
-                "bv*+ba/b"
-            }
-            req.addOption("-f", fmtExpr)
-
-            val sorts = mutableListOf<String>()
-            if (snap.videoQuality != "best") {
-                sorts.add("res:${snap.videoQuality}")
-            } else {
-                sorts.add("res")
-            }
-            if (snap.h264Compat && fmt != "webm") {
-                sorts.add("vcodec:h264")
-            }
-            if (fmt == "mp4" || snap.h264Compat) {
-                sorts.add("acodec:aac")
-            }
-            if (sorts.isNotEmpty()) {
-                req.addOption("-S", sorts.joinToString(","))
-            }
-
-            req.addOption("--merge-output-format", fmt)
-            if (fmt != "webm") {
-                req.addOption("--remux-video", fmt)
-            }
-            if (snap.embedSubs) {
-                req.addOption("--write-subs")
-                req.addOption("--write-auto-subs")
-                val subLangs = if (snap.lang == "en") "en.*" else "${snap.lang}.*,en.*"
-                req.addOption("--sub-langs", subLangs)
-                req.addOption("--embed-subs")
-            }
-            if (snap.embedThumbTags) {
-                req.addOption("--embed-metadata")
-                if (fmt != "webm") {
-                    req.addOption("--embed-thumbnail")
-                }
-            }
-        } else {
-            val afmt = snap.audioFormat.lowercase(Locale.ROOT)
-            req.addOption("-f", "ba/b")
-            req.addOption("-x")
-            req.addOption("--audio-format", afmt)
-            val aq = if (snap.audioQuality == "best") "0" else "${snap.audioQuality}K"
-            req.addOption("--audio-quality", aq)
-            if (snap.embedThumbTags) {
-                req.addOption("--embed-metadata")
-                if (afmt != "wav") {
-                    req.addOption("--embed-thumbnail")
-                }
-            }
-        }
-        return req
-    }
+    fun dismissWifiBlocked() = _ui.update { it.copy(wifiBlockedParams = null) }
+    fun cancelDownload() = DownloadManager.cancelDownload()
+    fun removeFromQueue(id: Long) = DownloadManager.removeFromQueue(id)
+    fun moveQueueItem(id: Long, delta: Int) = DownloadManager.moveQueueItem(id, delta)
+    fun clearQueue() = DownloadManager.clearQueue()
 
     fun redownloadItem(item: MediaItem) {
         val url = item.sourceUrl ?: return
-        _ui.update {
-            it.copy(
-                activeTab = 0,
-                mode = item.kind,
-            )
-        }
+        _ui.update { it.copy(activeTab = 0, mode = item.kind) }
         onUrlChanged(url)
         startDownload()
     }
@@ -710,14 +979,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun reloadLibraryState() {
         viewModelScope.launch(Dispatchers.IO) {
             val s = _ui.value
-            val list = libraryRepo.listItems(s.libFilter, s.libQuery, s.libSort)
+            val f = if (s.libFilter == "playlists") "all" else s.libFilter
+            val pid = if (s.libFilter == "playlists") s.activePlaylistId else null
+            val list = libraryRepo.listItems(f, s.libQuery, s.libSort, pid)
             val total = libraryRepo.count()
             val bytes = list.sumOf { it.sizeBytes }
+            val pls = libraryRepo.listPlaylists()
             _ui.update {
                 it.copy(
                     libraryItems = list,
                     totalLibraryCount = total,
                     totalLibraryBytes = bytes,
+                    playlists = pls,
                 )
             }
         }
@@ -762,36 +1035,68 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun buildExoItem(item: MediaItem): ExoMediaItem {
+        val artUri = item.thumbPath?.let { p ->
+            val f = File(p)
+            if (f.exists()) {
+                runCatching {
+                    FileProvider.getUriForFile(app, "${app.packageName}.provider", f)
+                }.getOrNull()
+            } else null
+        }
+        val meta = MediaMetadata.Builder()
+            .setTitle(item.title)
+            .setArtist(item.channel.ifBlank { "SaveNook" })
+            .setArtworkUri(artUri)
+            .build()
+        return ExoMediaItem.Builder()
+            .setUri(Uri.parse(item.uriString))
+            .setMediaId(item.id)
+            .setMediaMetadata(meta)
+            .build()
+    }
+
     // Player operations
     fun playItem(item: MediaItem, forceFullScreen: Boolean = false) {
         if (!item.exists) return
+        val p = mediaController ?: return
         val cur = _ui.value
         val openFull = forceFullScreen || item.kind == "video"
 
         if (cur.currentPlayerItem?.id == item.id) {
             if (openFull && !cur.fullPlayerOpen) {
                 _ui.update { it.copy(fullPlayerOpen = true) }
-                if (!exoPlayer.isPlaying) exoPlayer.play()
+                if (!p.isPlaying) p.play()
             } else {
                 togglePlayPause()
             }
             return
         }
 
+        saveCurrentPosition()
         val queue = buildQueueFor(item)
+        val resumeMs = if (cur.resumeEnabled && item.durationSec >= 60L && item.lastPositionMs > 5_000L &&
+            item.lastPositionMs < (item.durationSec * 1000L) - 10_000L
+        ) item.lastPositionMs else 0L
+        lastSavedPosMs = resumeMs
+        crossfadeTriggeredFor = null
+
         _ui.update {
             it.copy(
                 currentPlayerItem = item,
                 fullPlayerOpen = openFull,
-                positionMs = 0L,
+                positionMs = resumeMs,
                 durationMs = item.durationSec * 1000L,
                 playerQueue = queue,
+                lyricsResult = LyricsResult(),
             )
         }
-        exoPlayer.setMediaItem(ExoMediaItem.fromUri(Uri.parse(item.uriString)))
-        exoPlayer.prepare()
-        exoPlayer.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
-        exoPlayer.play()
+        p.volume = 1f
+        p.setMediaItem(buildExoItem(item), resumeMs)
+        p.prepare()
+        p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
+        p.play()
+        if (item.kind == "audio" && _ui.value.autoLyrics) loadLyricsForCurrent(force = false)
     }
 
     private fun buildQueueFor(item: MediaItem): List<MediaItem> {
@@ -811,9 +1116,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun closeFullPlayer() {
+        saveCurrentPosition()
         val cur = _ui.value.currentPlayerItem
+        val p = mediaController
         if (cur?.kind == "video") {
-            exoPlayer.pause()
+            p?.pause()
             _ui.update {
                 it.copy(
                     fullPlayerOpen = false,
@@ -821,18 +1128,19 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     isPlaying = false,
                 )
             }
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
+            p?.stop()
+            p?.clearMediaItems()
         } else {
-            // Audio continues seamlessly in the inline mini-player
+            // Audio continues seamlessly in background + mini-player + lock-screen notification!
             _ui.update { it.copy(fullPlayerOpen = false) }
         }
     }
 
     fun stopPlayer() {
-        exoPlayer.pause()
-        exoPlayer.stop()
-        exoPlayer.clearMediaItems()
+        saveCurrentPosition()
+        mediaController?.pause()
+        mediaController?.stop()
+        mediaController?.clearMediaItems()
         _ui.update {
             it.copy(
                 currentPlayerItem = null,
@@ -845,44 +1153,50 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlayPause() {
+        val p = mediaController ?: return
         if (_ui.value.currentPlayerItem == null) return
-        if (exoPlayer.isPlaying) {
-            exoPlayer.pause()
+        if (p.isPlaying) {
+            p.pause()
         } else {
-            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                exoPlayer.seekTo(0L)
-            }
-            exoPlayer.play()
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
+            p.play()
         }
     }
 
     fun seekTo(ms: Long) {
-        val dur = exoPlayer.duration.takeIf { it > 0L } ?: _ui.value.durationMs
+        val p = mediaController ?: return
+        val dur = p.duration.takeIf { it > 0L } ?: _ui.value.durationMs
         val clamped = if (dur > 0L) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
-        exoPlayer.seekTo(clamped)
+        p.seekTo(clamped)
         _ui.update { it.copy(positionMs = clamped) }
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo(exoPlayer.currentPosition + deltaMs)
+        val p = mediaController ?: return
+        seekTo(p.currentPosition + deltaMs)
     }
 
     fun stepQueue(delta: Int, fromAutoNext: Boolean = false) {
+        val p = mediaController ?: return
         val s = _ui.value
         val cur = s.currentPlayerItem ?: return
+        saveCurrentPosition()
         val q = s.playerQueue.ifEmpty { buildQueueFor(cur) }
         if (q.isEmpty()) return
-        val idx = q.indexOfFirst { it.id == cur.id }
-        val nextIdx = if (idx < 0) 0 else idx + delta
-        if (nextIdx !in q.indices) {
-            if (fromAutoNext) {
-                exoPlayer.pause()
-                exoPlayer.seekTo(0L)
-            }
-            return
+        val nextItem = if (s.shuffle && q.size > 1) {
+            q.filter { it.id != cur.id }.random()
+        } else {
+            val idx = q.indexOfFirst { it.id == cur.id }
+            val nextIdx = if (idx < 0) 0 else idx + delta
+            if (nextIdx !in q.indices) {
+                if (fromAutoNext && s.repeatMode != "all") {
+                    p.pause(); p.seekTo(0L); return
+                }
+                q[(nextIdx + q.size) % q.size]
+            } else q[nextIdx]
         }
-        val nextItem = q[nextIdx]
         val keepFull = s.fullPlayerOpen || nextItem.kind == "video"
+        crossfadeTriggeredFor = null
         _ui.update {
             it.copy(
                 currentPlayerItem = nextItem,
@@ -890,22 +1204,29 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 positionMs = 0L,
                 durationMs = nextItem.durationSec * 1000L,
                 playerQueue = q,
+                lyricsResult = LyricsResult(),
             )
         }
-        exoPlayer.setMediaItem(ExoMediaItem.fromUri(Uri.parse(nextItem.uriString)))
-        exoPlayer.prepare()
-        exoPlayer.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
-        exoPlayer.play()
+        p.setMediaItem(buildExoItem(nextItem))
+        p.prepare()
+        p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
+        p.play()
+        if (nextItem.kind == "audio" && s.autoLyrics) loadLyricsForCurrent(force = false)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        exoPlayer.playbackParameters = PlaybackParameters(speed)
+        mediaController?.playbackParameters = PlaybackParameters(speed)
         _ui.update { it.copy(playbackSpeed = speed) }
     }
 
+    fun setTemporarySpeed(speed: Float) {
+        mediaController?.playbackParameters = PlaybackParameters(speed)
+    }
+
     fun toggleSubtitles() {
+        val p = mediaController ?: return
         val next = !_ui.value.subtitlesEnabled
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+        p.trackSelectionParameters = p.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !next)
             .build()
@@ -920,22 +1241,21 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
-        activeProcessId?.let { pid ->
-            runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
-        }
-        exoPlayer.release()
+        wifiServer.stop()
+        saveCurrentPosition()
+        mediaController?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 
     companion object {
         private val URL_REGEX = Regex("https?://\\S+")
 
-        fun extractUrls(text: String): List<String> {
-            return URL_REGEX.findAll(text)
+        fun extractUrls(text: String): List<String> =
+            URL_REGEX.findAll(text)
                 .map { it.value.trimEnd(',', ';', ')') }
                 .filter { it.isNotBlank() }
                 .distinct()
                 .toList()
-        }
 
         fun formatEta(sec: Long): String {
             if (sec < 0L || sec > 86400L) return "--:--"

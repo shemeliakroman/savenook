@@ -1,19 +1,28 @@
 package com.shemeliak.ytdownloader
 
-import android.content.ClipData
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,25 +49,40 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInFull
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,10 +105,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,34 +123,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import java.io.File
 import java.util.Locale
-
-private val BgDark = Color(0xFF141418)
-private val CardBg = Color(0xFF1E1E24)
-private val CardBorder = Color(0xFF2B2B34)
-private val InputBg = Color(0xFF18181D)
-private val AccentRed = Color(0xFFE5383B)
-private val KofiCoral = Color(0xFFFF5E5B)
-private val OkGreen = Color(0xFF2BA84A)
-private val TextPrimary = Color(0xFFF4F4F6)
-private val TextMuted = Color(0xFF9A9AA6)
 
 private const val KOFI_URL = "https://ko-fi.com/romashka12"
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
+    private val isInPipState = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -132,175 +153,293 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         handleShareIntent(intent)
-        addOnNewIntentListener { newIntent ->
-            handleShareIntent(newIntent)
+        addOnNewIntentListener { newIntent -> handleShareIntent(newIntent) }
+        addOnPictureInPictureModeChangedListener { info ->
+            isInPipState.value = info.isInPictureInPictureMode
         }
 
-        val scheme = darkColorScheme(
-            primary = AccentRed,
-            background = BgDark,
-            surface = CardBg,
-            onPrimary = Color.White,
-            onBackground = TextPrimary,
-            onSurface = TextPrimary,
-        )
-
         setContent {
+            val state by vm.ui.collectAsState()
+            val player by vm.playerFlow.collectAsState()
+            val isInPip by isInPipState
+            val palette = ThemeSystem.resolvePalette(this, state.themeId)
+
+            val scheme = if (palette.isLight) {
+                lightColorScheme(
+                    primary = palette.accent,
+                    background = palette.bg,
+                    surface = palette.card,
+                    onPrimary = Color.White,
+                    onBackground = palette.textPrimary,
+                    onSurface = palette.textPrimary,
+                )
+            } else {
+                darkColorScheme(
+                    primary = palette.accent,
+                    background = palette.bg,
+                    surface = palette.card,
+                    onPrimary = Color.White,
+                    onBackground = palette.textPrimary,
+                    onSurface = palette.textPrimary,
+                )
+            }
+
             MaterialTheme(colorScheme = scheme) {
-                val state by vm.ui.collectAsState()
                 val folderPicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree()
                 ) { treeUri ->
                     if (treeUri != null) {
                         runCatching {
-                            contentResolver.takePersistableUriPermission(
-                                treeUri,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
-                            )
+                            contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         vm.scanFolder(treeUri)
                     }
                 }
 
-                Box(modifier = Modifier.fillMaxSize().background(BgDark)) {
-                    Scaffold(
-                        containerColor = BgDark,
-                        topBar = {
-                            AppHeader(
-                                state = state,
-                                onSelectLang = vm::setLang,
-                                onOpenSupport = {
-                                    runCatching {
-                                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KOFI_URL)))
+                Box(modifier = Modifier.fillMaxSize().background(palette.bg)) {
+                    if (!isInPip) {
+                        Scaffold(
+                            containerColor = palette.bg,
+                            topBar = {
+                                AppHeader(
+                                    state = state,
+                                    palette = palette,
+                                    onOpenSettings = { vm.setSettingsOpen(true) },
+                                    onOpenSupport = {
+                                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KOFI_URL))) }
+                                    },
+                                )
+                            },
+                            bottomBar = {
+                                Column(modifier = Modifier.navigationBarsPadding()) {
+                                    if (state.currentPlayerItem != null && !state.fullPlayerOpen) {
+                                        InlineMiniPlayer(
+                                            state = state,
+                                            palette = palette,
+                                            onTogglePlayPause = vm::togglePlayPause,
+                                            onPrev = { vm.stepQueue(-1) },
+                                            onNext = { vm.stepQueue(1) },
+                                            onSeekTo = vm::seekTo,
+                                            onExpand = vm::expandToFullPlayer,
+                                            onClose = vm::stopPlayer,
+                                        )
                                     }
-                                }
-                            )
-                        },
-                        bottomBar = {
-                            Column(modifier = Modifier.navigationBarsPadding()) {
-                                if (state.currentPlayerItem != null && !state.fullPlayerOpen) {
-                                    InlineMiniPlayer(
-                                        state = state,
-                                        onTogglePlayPause = vm::togglePlayPause,
-                                        onPrev = { vm.stepQueue(-1) },
-                                        onNext = { vm.stepQueue(1) },
-                                        onSeekTo = vm::seekTo,
-                                        onExpand = vm::expandToFullPlayer,
-                                        onClose = vm::stopPlayer,
-                                    )
-                                }
-                                NavigationBar(
-                                    containerColor = Color(0xFF19191F),
-                                    tonalElevation = 0.dp,
-                                ) {
-                                    NavigationBarItem(
-                                        selected = state.activeTab == 0,
-                                        onClick = { vm.setActiveTab(0) },
-                                        icon = { Icon(Icons.Default.Download, contentDescription = null) },
-                                        label = {
-                                            Text(
-                                                text = I18n.tr(state.lang, "tab_download"),
-                                                fontWeight = FontWeight.SemiBold,
+                                    NavigationBar(containerColor = palette.navBg, tonalElevation = 0.dp) {
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 0,
+                                            onClick = { vm.setActiveTab(0) },
+                                            icon = { Icon(Icons.Default.Download, contentDescription = null) },
+                                            label = { Text(I18n.tr(state.lang, "tab_download"), fontWeight = FontWeight.SemiBold) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = Color.White,
+                                                selectedTextColor = palette.accent,
+                                                indicatorColor = palette.accent,
+                                                unselectedIconColor = palette.textMuted,
+                                                unselectedTextColor = palette.textMuted,
                                             )
-                                        },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Color.White,
-                                            selectedTextColor = AccentRed,
-                                            indicatorColor = AccentRed,
-                                            unselectedIconColor = TextMuted,
-                                            unselectedTextColor = TextMuted,
                                         )
-                                    )
-                                    val libLabel = if (state.totalLibraryCount > 0) {
-                                        "${I18n.tr(state.lang, "tab_library")} (${state.totalLibraryCount})"
-                                    } else {
-                                        I18n.tr(state.lang, "tab_library")
+                                        val libLabel = if (state.totalLibraryCount > 0) {
+                                            "${I18n.tr(state.lang, "tab_library")} (${state.totalLibraryCount})"
+                                        } else I18n.tr(state.lang, "tab_library")
+                                        NavigationBarItem(
+                                            selected = state.activeTab == 1,
+                                            onClick = { vm.setActiveTab(1) },
+                                            icon = { Icon(Icons.Default.VideoLibrary, contentDescription = null) },
+                                            label = { Text(libLabel, fontWeight = FontWeight.SemiBold) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = Color.White,
+                                                selectedTextColor = palette.accent,
+                                                indicatorColor = palette.accent,
+                                                unselectedIconColor = palette.textMuted,
+                                                unselectedTextColor = palette.textMuted,
+                                            )
+                                        )
                                     }
-                                    NavigationBarItem(
-                                        selected = state.activeTab == 1,
-                                        onClick = { vm.setActiveTab(1) },
-                                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = null) },
-                                        label = { Text(libLabel, fontWeight = FontWeight.SemiBold) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = Color.White,
-                                            selectedTextColor = AccentRed,
-                                            indicatorColor = AccentRed,
-                                            unselectedIconColor = TextMuted,
-                                            unselectedTextColor = TextMuted,
-                                        )
+                                }
+                            }
+                        ) { innerPadding ->
+                            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                                if (state.activeTab == 0) {
+                                    DownloadTab(
+                                        state = state,
+                                        palette = palette,
+                                        vm = vm,
+                                        onShareItem = ::shareMediaItem,
+                                        onOpenExternal = ::openInExternalPlayer,
+                                    )
+                                } else {
+                                    LibraryTab(
+                                        state = state,
+                                        palette = palette,
+                                        vm = vm,
+                                        onPickFolder = { folderPicker.launch(null) },
+                                        onShareItem = ::shareMediaItem,
+                                        onOpenExternal = ::openInExternalPlayer,
                                     )
                                 }
                             }
                         }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            if (state.activeTab == 0) {
-                                DownloadTab(
-                                    state = state,
-                                    vm = vm,
-                                    onShareItem = ::shareMediaItem,
-                                    onOpenExternal = ::openInExternalPlayer,
-                                )
-                            } else {
-                                LibraryTab(
-                                    state = state,
-                                    vm = vm,
-                                    onPickFolder = { folderPicker.launch(null) },
-                                    onShareItem = ::shareMediaItem,
-                                    onOpenExternal = ::openInExternalPlayer,
-                                )
-                            }
-                        }
+                    }
+
+                    if (state.settingsOpen && !isInPip) {
+                        SettingsScreen(
+                            state = state,
+                            palette = palette,
+                            vm = vm,
+                            onClose = { vm.setSettingsOpen(false) },
+                            onOpenSupport = {
+                                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KOFI_URL))) }
+                            },
+                        )
                     }
 
                     if (state.fullPlayerOpen && state.currentPlayerItem != null) {
                         PlayerScreen(
                             state = state,
-                            exoPlayer = vm.exoPlayer,
+                            player = player,
+                            palette = palette,
+                            isInPipMode = isInPip,
+                            gesturesEnabled = state.gesturesEnabled,
                             onClose = vm::closeFullPlayer,
+                            onEnterPip = ::enterVideoPip,
                             onTogglePlayPause = vm::togglePlayPause,
                             onSeekTo = vm::seekTo,
                             onSeekBy = vm::seekBy,
                             onStepQueue = vm::stepQueue,
                             onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
                             onSetSpeed = vm::setPlaybackSpeed,
+                            onTempSpeed = vm::setTemporarySpeed,
                             onToggleSubs = vm::toggleSubtitles,
                             onToggleAutoNext = vm::toggleAutoNext,
                             onOpenExternal = ::openInExternalPlayer,
                             onShare = ::shareMediaItem,
+                            onToggleShuffle = vm::toggleShuffle,
+                            onCycleRepeat = vm::cycleRepeatMode,
+                            onSetSleep = vm::setSleepTimer,
+                            onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
+                            onSelectEqPreset = vm::setEqPreset,
+                            onSetEqBand = vm::setEqBand,
+                            onSetBassBoost = vm::setBassBoost,
+                            onSelectAudioTrack = vm::selectAudioTrack,
+                        )
+                    }
+
+                    state.duplicateItem?.let { dup ->
+                        AlertDialog(
+                            onDismissRequest = vm::dismissDuplicate,
+                            containerColor = palette.card,
+                            titleContentColor = palette.textPrimary,
+                            textContentColor = palette.textMuted,
+                            title = { Text(I18n.tr(state.lang, "dup_title"), fontWeight = FontWeight.Bold) },
+                            text = { Text(dup.title) },
+                            confirmButton = {
+                                Button(
+                                    onClick = { vm.dismissDuplicate(); vm.setActiveTab(1); vm.playItem(dup) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                ) {
+                                    Text(I18n.tr(state.lang, "dup_open"), color = Color.White)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { vm.dismissDuplicate(); vm.startDownload(ignoreDuplicate = true) }) {
+                                    Text(I18n.tr(state.lang, "dup_again"), color = palette.textPrimary)
+                                }
+                            },
+                        )
+                    }
+
+                    state.editTagTarget?.let { target ->
+                        var tVal by remember(target.id) { mutableStateOf(target.title) }
+                        var aVal by remember(target.id) { mutableStateOf(target.channel) }
+                        AlertDialog(
+                            onDismissRequest = { vm.openTagEditor(null) },
+                            containerColor = palette.card,
+                            title = { Text(I18n.tr(state.lang, "edit_tags"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = tVal,
+                                        onValueChange = { tVal = it },
+                                        label = { Text(I18n.tr(state.lang, "tag_title")) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                    TextButton(onClick = { tVal = PlatformResolver.stripTitleJunk(tVal) }) {
+                                        Text(I18n.tr(state.lang, "tag_clean"), color = palette.accent, fontSize = 12.sp)
+                                    }
+                                    OutlinedTextField(
+                                        value = aVal,
+                                        onValueChange = { aVal = it },
+                                        label = { Text(I18n.tr(state.lang, "tag_artist")) },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { vm.saveItemTags(target.id, tVal, aVal) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                ) { Text("OK", color = Color.White) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { vm.openTagEditor(null) }) {
+                                    Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
+                                }
+                            },
+                        )
+                    }
+
+                    if (state.wifiBlockedParams != null) {
+                        AlertDialog(
+                            onDismissRequest = vm::dismissWifiBlocked,
+                            containerColor = palette.card,
+                            titleContentColor = palette.textPrimary,
+                            textContentColor = palette.textMuted,
+                            title = { Text(I18n.tr(state.lang, "wifi_only"), fontWeight = FontWeight.Bold) },
+                            text = { Text(I18n.tr(state.lang, "wifi_only_blocked")) },
+                            confirmButton = {
+                                Button(
+                                    onClick = vm::confirmCellularDownload,
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                ) {
+                                    Text(I18n.tr(state.lang, "download_anyway"), color = Color.White)
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = vm::dismissWifiBlocked) {
+                                    Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
+                                }
+                            }
                         )
                     }
 
                     state.deleteTarget?.let { target ->
                         AlertDialog(
                             onDismissRequest = { vm.askRemoveItem(null) },
-                            containerColor = CardBg,
-                            titleContentColor = TextPrimary,
-                            textContentColor = TextMuted,
+                            containerColor = palette.card,
+                            titleContentColor = palette.textPrimary,
+                            textContentColor = palette.textMuted,
                             title = { Text(I18n.tr(state.lang, "del_title"), fontWeight = FontWeight.Bold) },
                             text = { Text(I18n.tr(state.lang, "del_msg", "name" to target.title)) },
                             confirmButton = {
                                 Button(
                                     onClick = { vm.confirmRemoveItem(deleteFromDevice = true) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = AccentRed),
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                                 ) {
-                                    Text(I18n.tr(state.lang, "del_from_disk"))
+                                    Text(I18n.tr(state.lang, "del_from_disk"), color = Color.White)
                                 }
                             },
                             dismissButton = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TextButton(onClick = { vm.askRemoveItem(null) }) {
-                                        Text(I18n.tr(state.lang, "del_cancel"), color = TextMuted)
+                                        Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
                                     }
                                     OutlinedButton(
                                         onClick = { vm.confirmRemoveItem(deleteFromDevice = false) },
-                                        border = BorderStroke(1.dp, CardBorder),
+                                        border = BorderStroke(1.dp, palette.cardBorder),
                                     ) {
-                                        Text(I18n.tr(state.lang, "del_from_list"), color = TextPrimary)
+                                        Text(I18n.tr(state.lang, "del_from_list"), color = palette.textPrimary)
                                     }
                                 }
                             }
@@ -311,28 +450,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handleShareIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
-            if (!shared.isNullOrBlank()) {
-                vm.handleSharedText(shared)
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val st = vm.ui.value
+        if (st.fullPlayerOpen && st.currentPlayerItem?.kind == "video" && st.isPlaying) {
+            enterVideoPip()
+        }
+    }
+
+    private fun enterVideoPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
+                enterPictureInPictureMode(params)
             }
         }
     }
 
-    private fun resolveShareableUri(item: MediaItem): Uri? {
-        return try {
-            val raw = Uri.parse(item.uriString)
-            if (raw.scheme == "file") {
-                val f = File(raw.path ?: return null)
-                FileProvider.getUriForFile(this, "${packageName}.provider", f)
-            } else {
-                raw
-            }
-        } catch (_: Exception) {
-            null
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent == null) return
+        val playId = intent.getStringExtra(DownloadService.EXTRA_PLAY_ITEM_ID)
+        if (!playId.isNullOrBlank()) {
+            vm.playItemById(playId)
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!shared.isNullOrBlank()) vm.handleSharedText(shared)
         }
     }
+
+    private fun resolveShareableUri(item: MediaItem): Uri? = try {
+        val raw = Uri.parse(item.uriString)
+        if (raw.scheme == "file") {
+            val f = File(raw.path ?: return null)
+            FileProvider.getUriForFile(this, "${packageName}.provider", f)
+        } else raw
+    } catch (_: Exception) { null }
 
     private fun openInExternalPlayer(item: MediaItem) {
         val uri = resolveShareableUri(item) ?: return
@@ -355,250 +511,681 @@ class MainActivity : ComponentActivity() {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, item.title)
-            clipData = ClipData.newRawUri(item.displayName, uri)
+            clipData = android.content.ClipData.newRawUri(item.displayName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        runCatching {
-            startActivity(Intent.createChooser(sendIntent, item.title))
-        }
+        runCatching { startActivity(Intent.createChooser(sendIntent, item.title)) }
     }
 }
 
 @Composable
 private fun AppHeader(
     state: UiState,
-    onSelectLang: (String) -> Unit,
+    palette: AppPalette,
+    onOpenSettings: () -> Unit,
     onOpenSupport: () -> Unit,
 ) {
     val context = LocalContext.current
-    val appIconBitmap = remember {
-        ContextCompat.getDrawable(context, R.mipmap.ic_launcher)?.toBitmap(96, 96)?.asImageBitmap()
-    }
-    var langMenuOpen by remember { mutableStateOf(false) }
+    val previewRes = AppIconManager.ICONS.firstOrNull { it.id == state.iconId }?.previewResId
+        ?: R.drawable.ic_preview_classic
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(BgDark)
+            .background(palette.bg)
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (appIconBitmap != null) {
-            Image(
-                bitmap = appIconBitmap,
-                contentDescription = "YT Downloader",
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp)),
-            )
-            Spacer(Modifier.width(10.dp))
-        }
+        Image(
+            painter = painterResource(id = previewRes),
+            contentDescription = "SaveNook",
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
+        )
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "YT Downloader",
-                color = TextPrimary,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("SaveNook", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                if (state.appUpdateTag != null && state.appUpdateUrl != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = palette.accent,
+                        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.appUpdateUrl))) } },
+                    ) {
+                        Text(
+                            text = I18n.tr(state.lang, "app_update", "v" to state.appUpdateTag),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
             Text(
                 text = I18n.tr(state.lang, "subtitle"),
-                color = TextMuted,
+                color = palette.textMuted,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
-        Box {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = CardBg,
-                border = BorderStroke(1.dp, CardBorder),
-                onClick = { langMenuOpen = true },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = state.lang.uppercase(Locale.ROOT),
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            DropdownMenu(
-                expanded = langMenuOpen,
-                onDismissRequest = { langMenuOpen = false },
-                containerColor = CardBg,
-            ) {
-                I18n.LANGS.forEach { (code, label) ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = label,
-                                color = if (code == state.lang) AccentRed else TextPrimary,
-                                fontWeight = if (code == state.lang) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        },
-                        onClick = {
-                            langMenuOpen = false
-                            onSelectLang(code)
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.width(8.dp))
-
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = KofiCoral,
-            onClick = onOpenSupport,
+            color = palette.card,
+            border = BorderStroke(1.dp, palette.cardBorder),
+            onClick = onOpenSettings,
+            modifier = Modifier.size(36.dp),
         ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Surface(shape = RoundedCornerShape(10.dp), color = palette.kofiCoral, onClick = onOpenSupport) {
             Text(
                 text = I18n.tr(state.lang, "support"),
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
             )
         }
+    }
+}
+
+@SuppressLint("BatteryLife")
+@Composable
+private fun SettingsScreen(
+    state: UiState,
+    palette: AppPalette,
+    vm: MainViewModel,
+    onClose: () -> Unit,
+    onOpenSupport: () -> Unit,
+) {
+    BackHandler { onClose() }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var langMenuOpen by remember { mutableStateOf(false) }
+    var ignoringBattery by remember {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        mutableStateOf(pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true)
+    }
+
+    // Re-check battery exemption when user returns from system settings
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    Surface(color = palette.bg, modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = palette.textPrimary)
+                }
+                Text(I18n.tr(state.lang, "settings"), color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Column(
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // 1. Appearance
+                SettingsCard(title = I18n.tr(state.lang, "set_appearance"), palette = palette) {
+                    Text(I18n.tr(state.lang, "theme_label"), color = palette.textMuted, fontSize = 12.sp)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val allThemes = buildList {
+                            addAll(ThemeSystem.STATIC_PALETTES.map { it.id to it })
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                add("dynamic" to ThemeSystem.resolvePalette(context, "dynamic"))
+                            }
+                        }
+                        allThemes.forEach { (tid, pal) ->
+                            val sel = state.themeId == tid
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = pal.card,
+                                border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) palette.accent else pal.cardBorder),
+                                onClick = { vm.setTheme(tid) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(pal.accent))
+                                    Text(
+                                        text = I18n.tr(state.lang, "theme_$tid"),
+                                        color = pal.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(I18n.tr(state.lang, "icon_label"), color = palette.textMuted, fontSize = 12.sp)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        AppIconManager.ICONS.forEach { opt ->
+                            val sel = state.iconId == opt.id
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = palette.inputBg,
+                                border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setIcon(opt.id) },
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(8.dp).width(60.dp),
+                                ) {
+                                    Image(
+                                        painter = painterResource(opt.previewResId),
+                                        contentDescription = opt.id,
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = I18n.tr(state.lang, opt.labelKey),
+                                        color = palette.textPrimary,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(I18n.tr(state.lang, "language_label"), color = palette.textPrimary, fontSize = 14.sp)
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.inputBg,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                onClick = { langMenuOpen = true },
+                            ) {
+                                Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Language, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    val curName = if (state.langPref == I18n.LANG_AUTO) I18n.tr(state.lang, "lang_auto")
+                                    else I18n.LANGS[state.lang] ?: "English"
+                                    Text(curName, color = palette.textPrimary, fontSize = 13.sp)
+                                }
+                            }
+                            DropdownMenu(expanded = langMenuOpen, onDismissRequest = { langMenuOpen = false }, containerColor = palette.card) {
+                                DropdownMenuItem(
+                                    text = { Text(I18n.tr(state.lang, "lang_auto"), color = if (state.langPref == I18n.LANG_AUTO) palette.accent else palette.textPrimary) },
+                                    onClick = { langMenuOpen = false; vm.setLang(I18n.LANG_AUTO) }
+                                )
+                                I18n.LANGS.forEach { (code, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label, color = if (state.langPref == code) palette.accent else palette.textPrimary) },
+                                        onClick = { langMenuOpen = false; vm.setLang(code) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Downloads
+                val cookiesPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) vm.importCookiesUri(uri)
+                }
+                val backupSavePicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri != null) vm.exportBackup(uri)
+                }
+                val backupLoadPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) vm.importBackup(uri)
+                }
+                var historyOpen by remember { mutableStateOf(false) }
+                var syncOpen by remember { mutableStateOf(false) }
+                var pullUrl by remember { mutableStateOf("") }
+
+                SettingsCard(title = I18n.tr(state.lang, "set_downloads"), palette = palette) {
+                    SettingsSwitchRow(I18n.tr(state.lang, "wifi_only"), state.wifiOnly, palette, vm::toggleWifiOnly)
+                    SettingsSwitchRow(I18n.tr(state.lang, "sponsorblock"), state.sponsorBlock, palette, vm::toggleSponsorBlock)
+                    SettingsSwitchRow(I18n.tr(state.lang, "loudnorm_opt"), state.loudnorm, palette, vm::toggleLoudnorm)
+                    SettingsSwitchRow(I18n.tr(state.lang, "dup_warn_opt"), state.dupWarnEnabled, palette, vm::toggleDupWarn)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { cookiesPicker.launch(arrayOf("text/plain", "*/*")) },
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                            shape = RoundedCornerShape(9.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = I18n.tr(state.lang, if (state.cookiesLoaded) "cookies_loaded" else "cookies_file"),
+                                color = if (state.cookiesLoaded) palette.okGreen else palette.textPrimary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (state.cookiesLoaded) {
+                            TextButton(onClick = vm::clearCookies) { Text(I18n.tr(state.lang, "cookies_clear"), color = Color(0xFFFF6B6B), fontSize = 12.sp) }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.inputBg,
+                        border = BorderStroke(1.dp, if (ignoringBattery) palette.okGreen.copy(alpha = 0.5f) else palette.cardBorder),
+                        onClick = {
+                            if (!ignoringBattery) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                            data = Uri.parse("package:${context.packageName}")
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = if (ignoringBattery) palette.okGreen else palette.textMuted)
+                            Text(
+                                text = I18n.tr(state.lang, if (ignoringBattery) "battery_opt_done" else "battery_opt"),
+                                color = if (ignoringBattery) palette.okGreen else palette.textPrimary,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+
+                // 3. Player
+                SettingsCard(title = I18n.tr(state.lang, "set_player"), palette = palette) {
+                    SettingsSwitchRow(I18n.tr(state.lang, "gestures_opt"), state.gesturesEnabled, palette, vm::toggleGestures)
+                    SettingsSwitchRow(I18n.tr(state.lang, "resume_pos"), state.resumeEnabled, palette, vm::toggleResumeEnabled)
+                    SettingsSwitchRow(I18n.tr(state.lang, "player_autonext"), state.autoNext, palette, vm::toggleAutoNext)
+                    SettingsSwitchRow(I18n.tr(state.lang, "lyrics_auto"), state.autoLyrics, palette, vm::toggleAutoLyrics)
+                    Text(I18n.tr(state.lang, "crossfade_label"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf(0, 2, 3, 4, 5).forEach { sec ->
+                            val lbl = if (sec == 0) I18n.tr(state.lang, "crossfade_off") else I18n.tr(state.lang, "crossfade_sec", "n" to sec)
+                            ChoicePill(state.crossfadeSec == sec, lbl, palette) { vm.setCrossfadeSec(sec) }
+                        }
+                    }
+                    Text(I18n.tr(state.lang, "eq_title"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        listOf("flat", "bass", "rock", "pop", "vocal", "night").forEach { p ->
+                            ChoicePill(state.eqPreset == p, I18n.tr(state.lang, "eq_$p"), palette) { vm.setEqPreset(p) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(I18n.tr(state.lang, "eq_bass_boost"), color = palette.textMuted, fontSize = 12.sp, modifier = Modifier.width(84.dp))
+                        Slider(
+                            value = state.bassBoost.toFloat(),
+                            onValueChange = { vm.setBassBoost(it.toInt()) },
+                            valueRange = 0f..100f,
+                            colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${state.bassBoost}%", color = palette.textPrimary, fontSize = 11.sp, modifier = Modifier.width(38.dp))
+                    }
+                }
+
+                // 4. Data & About (QR Wi-Fi Transfer, Storage, Stats, Backup, Sync, History)
+                SettingsCard(title = I18n.tr(state.lang, "set_data"), palette = palette) {
+                    Text(I18n.tr(state.lang, "wifi_transfer"), color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text(I18n.tr(state.lang, "wifi_hint"), color = palette.textMuted, fontSize = 11.5.sp)
+                    Button(
+                        onClick = vm::toggleWifiServer,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(I18n.tr(state.lang, if (state.wifiServerRunning) "wifi_stop" else "wifi_start"), color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (state.wifiServerRunning && state.wifiServerUrl.isNotBlank()) {
+                        val qrBmp = remember(state.wifiServerUrl) { QrHelper.makeBitmap(state.wifiServerUrl, boxSize = 7, border = 2) }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                            Image(
+                                bitmap = qrBmp.asImageBitmap(),
+                                contentDescription = "QR",
+                                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(12.dp)),
+                            )
+                            Text(state.wifiServerUrl, color = palette.textMuted, fontSize = 11.sp)
+                        }
+                    }
+                    Text(I18n.tr(state.lang, "wifi_pull_hint"), color = palette.textMuted, fontSize = 11.5.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = pullUrl,
+                            onValueChange = { pullUrl = it },
+                            singleLine = true,
+                            placeholder = { Text("http://192.168.../?t=...", fontSize = 11.sp) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = { vm.pullFromPcUrl(pullUrl) },
+                            enabled = !state.wifiPullBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.card),
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                        ) { Text(I18n.tr(state.lang, "wifi_fetch"), color = palette.textPrimary, fontSize = 12.sp) }
+                    }
+                    if (state.wifiPullMessage.isNotBlank()) Text(state.wifiPullMessage, color = palette.okGreen, fontSize = 11.5.sp)
+
+                    Spacer(Modifier.height(4.dp))
+                    Text(I18n.tr(state.lang, "storage_title"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(I18n.tr(state.lang, "storage_video", "size" to MainViewModel.formatSize(state.storage.videoBytes), "n" to state.storage.videoCount), color = palette.textMuted, fontSize = 12.sp)
+                    Text(I18n.tr(state.lang, "storage_audio", "size" to MainViewModel.formatSize(state.storage.audioBytes), "n" to state.storage.audioCount), color = palette.textMuted, fontSize = 12.sp)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(I18n.tr(state.lang, "storage_cache", "size" to MainViewModel.formatSize(state.cacheSizeBytes)), color = palette.textMuted, fontSize = 12.sp)
+                        OutlinedButton(onClick = vm::clearCache, border = BorderStroke(1.dp, palette.cardBorder), shape = RoundedCornerShape(9.dp)) {
+                            Text(I18n.tr(state.lang, "clear_cache"), color = palette.textPrimary, fontSize = 11.5.sp)
+                        }
+                    }
+
+                    Text(I18n.tr(state.lang, "stats_title"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${I18n.tr(state.lang, "stats_downloads", "n" to state.stats.downloadsTotal)} · ${I18n.tr(state.lang, "stats_listen_time", "t" to MainViewModel.formatDuration(state.stats.listenSeconds))}",
+                        color = palette.textMuted, fontSize = 12.sp,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { backupSavePicker.launch("savenook-backup.json") }, border = BorderStroke(1.dp, palette.cardBorder), modifier = Modifier.weight(1f)) {
+                            Text(I18n.tr(state.lang, "backup_export"), color = palette.textPrimary, fontSize = 11.5.sp)
+                        }
+                        OutlinedButton(onClick = { backupLoadPicker.launch(arrayOf("application/json", "*/*")) }, border = BorderStroke(1.dp, palette.cardBorder), modifier = Modifier.weight(1f)) {
+                            Text(I18n.tr(state.lang, "backup_import"), color = palette.textPrimary, fontSize = 11.5.sp)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { syncOpen = true }, border = BorderStroke(1.dp, palette.cardBorder), modifier = Modifier.weight(1f)) {
+                            Text(I18n.tr(state.lang, "sync_playlists"), color = palette.textPrimary, fontSize = 11.5.sp)
+                        }
+                        OutlinedButton(onClick = { historyOpen = true }, border = BorderStroke(1.dp, palette.cardBorder), modifier = Modifier.weight(1f)) {
+                            Text(I18n.tr(state.lang, "history_title"), color = palette.textPrimary, fontSize = 11.5.sp)
+                        }
+                    }
+
+                    Text("SaveNook v${BuildConfig.VERSION_NAME} · GPL-3.0", color = palette.textMuted, fontSize = 12.sp)
+                    Button(
+                        onClick = onOpenSupport,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.kofiCoral),
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(I18n.tr(state.lang, "support"), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (historyOpen) {
+                    AlertDialog(
+                        onDismissRequest = { historyOpen = false },
+                        containerColor = palette.card,
+                        title = { Text(I18n.tr(state.lang, "history_title"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                        text = {
+                            LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(state.history.take(50)) { h ->
+                                    Surface(shape = RoundedCornerShape(8.dp), color = palette.inputBg, onClick = { historyOpen = false; vm.setSettingsOpen(false); vm.setActiveTab(0); vm.onUrlChanged(h.url) }, modifier = Modifier.fillMaxWidth()) {
+                                        Text("${h.title} · ${h.format}", color = palette.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp))
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = vm::clearHistory) { Text(I18n.tr(state.lang, "history_clear"), color = Color(0xFFFF6B6B)) } },
+                        dismissButton = { TextButton(onClick = { historyOpen = false }) { Text("OK", color = palette.textPrimary) } },
+                    )
+                }
+
+                if (syncOpen) {
+                    var newPlUrl by remember { mutableStateOf(state.urlText) }
+                    AlertDialog(
+                        onDismissRequest = { syncOpen = false },
+                        containerColor = palette.card,
+                        title = { Text(I18n.tr(state.lang, "sync_playlists"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (state.syncedPlaylists.isEmpty()) {
+                                    Text(I18n.tr(state.lang, "sync_empty"), color = palette.textMuted, fontSize = 12.sp)
+                                } else {
+                                    state.syncedPlaylists.forEach { sp ->
+                                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(sp.title, color = palette.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            TextButton(onClick = { vm.syncPlaylistNow(sp) }) { Text(I18n.tr(state.lang, "sync_now"), color = palette.accent, fontSize = 11.sp) }
+                                            IconButton(onClick = { vm.removeSyncedPlaylist(sp.id) }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp)) }
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(value = newPlUrl, onValueChange = { newPlUrl = it }, placeholder = { Text("https://...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                TextButton(onClick = { if (newPlUrl.startsWith("http")) { vm.addSyncedPlaylist(state.previewTitle.ifBlank { newPlUrl }, newPlUrl); newPlUrl = "" } }) {
+                                    Text("+ Add", color = palette.accent)
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = { state.syncedPlaylists.forEach(vm::syncPlaylistNow); syncOpen = false }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) {
+                                Text(I18n.tr(state.lang, "sync_all"), color = Color.White, fontSize = 12.sp)
+                            }
+                        },
+                        dismissButton = { TextButton(onClick = { syncOpen = false }) { Text("OK", color = palette.textMuted) } },
+                    )
+                }
+
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    palette: AppPalette,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = palette.card,
+        border = BorderStroke(1.dp, palette.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    label: String,
+    checked: Boolean,
+    palette: AppPalette,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onToggle() }.padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, color = palette.textPrimary, fontSize = 13.5.sp, modifier = Modifier.weight(1f).padding(end = 8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+        )
     }
 }
 
 @Composable
 private fun DownloadTab(
     state: UiState,
+    palette: AppPalette,
     vm: MainViewModel,
     onShareItem: (MediaItem) -> Unit,
     onOpenExternal: (MediaItem) -> Unit,
 ) {
     val context = LocalContext.current
     val scroll = rememberScrollState()
+    var moreOptionsOpen by remember { mutableStateOf(false) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        vm.startDownload()
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // URL input + Paste
+        // URL / Search input
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             OutlinedTextField(
                 value = state.urlText,
                 onValueChange = vm::onUrlChanged,
-                placeholder = {
-                    Text(
-                        text = I18n.tr(state.lang, "url_placeholder"),
-                        color = TextMuted,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
+                placeholder = { Text(I18n.tr(state.lang, "url_placeholder"), color = palette.textMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 maxLines = 3,
                 trailingIcon = {
                     if (state.urlText.isNotEmpty()) {
-                        IconButton(onClick = { vm.onUrlChanged("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear", tint = TextMuted)
+                        IconButton(onClick = { vm.onUrlChanged(""); vm.hideSearch() }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textMuted)
                         }
                     }
                 },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = InputBg,
-                    unfocusedContainerColor = InputBg,
-                    focusedBorderColor = AccentRed,
-                    unfocusedBorderColor = CardBorder,
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    cursorColor = AccentRed,
+                    focusedContainerColor = palette.inputBg,
+                    unfocusedContainerColor = palette.inputBg,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.cardBorder,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    cursorColor = palette.accent,
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f),
             )
 
-            Button(
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
+                onClick = { vm.runSearch() },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Search, contentDescription = I18n.tr(state.lang, "search_btn"), tint = palette.textPrimary)
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
                 onClick = {
                     val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     val pasted = cb?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                    if (!pasted.isNullOrBlank()) {
-                        vm.onUrlChanged(pasted.trim())
-                    }
+                    if (!pasted.isNullOrBlank()) vm.onUrlChanged(pasted.trim())
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = CardBg),
-                border = BorderStroke(1.dp, CardBorder),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
+                modifier = Modifier.height(48.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Default.ContentPaste,
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(I18n.tr(state.lang, "paste"), color = TextPrimary, fontSize = 13.sp)
+                Row(modifier = Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        // In-app search results
+        if (state.searchVisible) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ChoicePill(state.searchSource == "yt", "YouTube", palette) { vm.runSearch("yt") }
+                            ChoicePill(state.searchSource == "sc", "SoundCloud", palette) { vm.runSearch("sc") }
+                        }
+                        IconButton(onClick = vm::hideSearch, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    when {
+                        state.searchLoading -> Text(I18n.tr(state.lang, "searching_results"), color = palette.textMuted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
+                        state.searchResults.isEmpty() -> Text(I18n.tr(state.lang, "search_no_results"), color = palette.textMuted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
+                        else -> state.searchResults.take(6).forEach { r ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = palette.inputBg,
+                                onClick = { vm.hideSearch(); vm.onUrlChanged(r.url) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(r.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val meta = listOfNotNull(
+                                        r.channel.takeIf { it.isNotBlank() },
+                                        r.durationSec.takeIf { it > 0L }?.let { MainViewModel.formatDuration(it) },
+                                    ).joinToString(" · ")
+                                    if (meta.isNotBlank()) Text(meta, color = palette.textMuted, fontSize = 11.sp, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
         // Video Preview Card
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = CardBg,
-            border = BorderStroke(1.dp, CardBorder),
+            color = palette.card,
+            border = BorderStroke(1.dp, palette.cardBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier
-                        .size(width = 112.dp, height = 63.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFF131317)),
+                    modifier = Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF131317)),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (state.previewThumbUrl != null) {
-                        AsyncImage(
-                            model = state.previewThumbUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        AsyncImage(model = state.previewThumbUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else if (state.previewLoading) {
-                        CircularProgressIndicator(
-                            color = AccentRed,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(22.dp),
-                        )
+                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     } else {
-                        Icon(
-                            imageVector = if (state.mode == "audio") Icons.Default.MusicNote else Icons.Default.Videocam,
-                            contentDescription = null,
-                            tint = TextMuted,
-                        )
+                        Icon(if (state.mode == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted)
                     }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    state.previewPlatform?.let { plat ->
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(plat.colorHex)) {
+                            Text(plat.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                    }
                     val pTitle = when {
                         state.detectedUrls.size > 1 -> I18n.tr(state.lang, "n_links", "n" to state.detectedUrls.size)
                         state.previewLoading -> I18n.tr(state.lang, "searching")
@@ -608,25 +1195,16 @@ private fun DownloadTab(
                     }
                     val pMeta = when {
                         state.detectedUrls.size > 1 -> I18n.tr(state.lang, "one_by_one")
+                        state.previewTrackCount > 1 -> listOfNotNull(
+                            I18n.tr(state.lang, "spotify_tracks", "n" to state.previewTrackCount),
+                            state.previewChannel.takeIf { it.isNotBlank() },
+                        ).joinToString(" · ")
                         state.previewChannel.isNotBlank() -> state.previewChannel
                         else -> I18n.tr(state.lang, "preview_meta")
                     }
-                    Text(
-                        text = pTitle,
-                        color = TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(pTitle, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = pMeta,
-                        color = TextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(pMeta, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -634,151 +1212,155 @@ private fun DownloadTab(
         // Settings Card
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = CardBg,
-            border = BorderStroke(1.dp, CardBorder),
+            color = palette.card,
+            border = BorderStroke(1.dp, palette.cardBorder),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Mode switch: Video / Audio
-                Text(I18n.tr(state.lang, "what"), color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ModeButton(
-                        selected = state.mode == "video",
-                        label = I18n.tr(state.lang, "mode_video"),
-                        onClick = { vm.setMode("video") },
-                        modifier = Modifier.weight(1f),
-                    )
-                    ModeButton(
-                        selected = state.mode == "audio",
-                        label = I18n.tr(state.lang, "mode_audio"),
-                        onClick = { vm.setMode("audio") },
-                        modifier = Modifier.weight(1f),
-                    )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(I18n.tr(state.lang, "what"), color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModeButton(state.mode == "video", I18n.tr(state.lang, "mode_video"), palette, { vm.setMode("video") }, Modifier.weight(1f))
+                    ModeButton(state.mode == "audio", I18n.tr(state.lang, "mode_audio"), palette, { vm.setMode("audio") }, Modifier.weight(1f))
                 }
 
-                // Format chips
-                Text(I18n.tr(state.lang, "format"), color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                val formats = if (state.mode == "video") {
-                    listOf("mp4", "mkv", "webm")
-                } else {
-                    listOf("mp3", "m4a", "opus", "flac", "wav")
-                }
+                Text(I18n.tr(state.lang, "format"), color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                val formats = if (state.mode == "video") listOf("mp4", "mkv", "webm") else listOf("mp3", "m4a", "opus", "flac", "wav")
                 val selectedFmt = if (state.mode == "video") state.videoFormat else state.audioFormat
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     formats.forEach { fmt ->
-                        ChoicePill(
-                            selected = selectedFmt == fmt,
-                            label = fmt.uppercase(Locale.ROOT),
-                            onClick = {
-                                if (state.mode == "video") vm.setVideoFormat(fmt) else vm.setAudioFormat(fmt)
-                            }
-                        )
+                        ChoicePill(selectedFmt == fmt, fmt.uppercase(Locale.ROOT), palette) {
+                            if (state.mode == "video") vm.setVideoFormat(fmt) else vm.setAudioFormat(fmt)
+                        }
                     }
                 }
 
-                // Quality chips
-                Text(I18n.tr(state.lang, "quality"), color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                val qualities = if (state.mode == "video") {
-                    listOf(
-                        "best" to I18n.tr(state.lang, "best"),
-                        "2160" to "4K",
-                        "1440" to "2K",
-                        "1080" to "1080p",
-                        "720" to "720p",
-                        "480" to "480p",
-                        "360" to "360p",
-                    )
+                Text(I18n.tr(state.lang, "quality"), color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                val isLossless = state.mode == "audio" && (state.audioFormat == "flac" || state.audioFormat == "wav")
+                if (isLossless) {
+                    Surface(shape = RoundedCornerShape(9.dp), color = palette.inputBg, border = BorderStroke(1.dp, palette.cardBorder)) {
+                        Text(I18n.tr(state.lang, "lossless_quality"), color = palette.textMuted, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                    }
                 } else {
-                    listOf(
-                        "best" to I18n.tr(state.lang, "best"),
-                        "320" to "320 kbps",
-                        "256" to "256 kbps",
-                        "192" to "192 kbps",
-                        "128" to "128 kbps",
-                    )
-                }
-                val selectedQ = if (state.mode == "video") state.videoQuality else state.audioQuality
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    qualities.forEach { (qKey, qLabel) ->
-                        ChoicePill(
-                            selected = selectedQ == qKey,
-                            label = qLabel,
-                            onClick = {
+                    val qualities = if (state.mode == "video") {
+                        listOf("best" to I18n.tr(state.lang, "best"), "2160" to "4K", "1440" to "2K", "1080" to "1080p", "720" to "720p", "480" to "480p", "360" to "360p")
+                    } else {
+                        listOf("best" to I18n.tr(state.lang, "best"), "320" to "320 kbps", "256" to "256 kbps", "192" to "192 kbps", "128" to "128 kbps")
+                    }
+                    val selectedQ = if (state.mode == "video") state.videoQuality else state.audioQuality
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        qualities.forEach { (qKey, qLabel) ->
+                            ChoicePill(selectedQ == qKey, qLabel, palette) {
                                 if (state.mode == "video") vm.setVideoQuality(qKey) else vm.setAudioQuality(qKey)
                             }
-                        )
+                        }
                     }
                 }
 
-                // Extra options
+                // Collapsed More Options
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { moreOptionsOpen = !moreOptionsOpen }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    OptionChip(
-                        checked = state.embedThumbTags,
-                        label = I18n.tr(state.lang, "thumb_tags"),
-                        onClick = vm::toggleThumbTags,
-                    )
-                    if (state.mode == "video") {
-                        OptionChip(
-                            checked = state.embedSubs,
-                            label = I18n.tr(state.lang, "subs"),
-                            onClick = vm::toggleSubs,
-                        )
-                        OptionChip(
-                            checked = state.h264Compat,
-                            label = I18n.tr(state.lang, "compat"),
-                            onClick = vm::toggleCompat,
-                        )
+                    Text(I18n.tr(state.lang, "more_options"), color = palette.textMuted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(if (moreOptionsOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                }
+
+                AnimatedVisibility(visible = moreOptionsOpen) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OptionChip(state.embedThumbTags, I18n.tr(state.lang, "thumb_tags"), palette, vm::toggleThumbTags)
+                            if (state.mode == "video") {
+                                OptionChip(state.embedSubs, I18n.tr(state.lang, "subs"), palette, vm::toggleSubs)
+                                OptionChip(state.h264Compat, I18n.tr(state.lang, "compat"), palette, vm::toggleCompat)
+                            }
+                            OptionChip(state.wholePlaylist, I18n.tr(state.lang, "playlist"), palette, vm::toggleWholePlaylist)
+                            OptionChip(state.sponsorBlock, I18n.tr(state.lang, "sponsorblock"), palette, vm::toggleSponsorBlock)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(I18n.tr(state.lang, "trim_label"), color = palette.textMuted, fontSize = 12.sp)
+                            OutlinedTextField(
+                                value = state.trimFrom,
+                                onValueChange = vm::setTrimFrom,
+                                placeholder = { Text(I18n.tr(state.lang, "trim_from"), color = palette.textMuted, fontSize = 11.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = palette.inputBg,
+                                    unfocusedContainerColor = palette.inputBg,
+                                    focusedBorderColor = palette.accent,
+                                    unfocusedBorderColor = palette.cardBorder,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                ),
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text("–", color = palette.textMuted)
+                            OutlinedTextField(
+                                value = state.trimTo,
+                                onValueChange = vm::setTrimTo,
+                                placeholder = { Text(I18n.tr(state.lang, "trim_to"), color = palette.textMuted, fontSize = 11.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = palette.inputBg,
+                                    unfocusedContainerColor = palette.inputBg,
+                                    focusedBorderColor = palette.accent,
+                                    unfocusedBorderColor = palette.cardBorder,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                ),
+                                shape = RoundedCornerShape(9.dp),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                            Text(I18n.tr(state.lang, "audio_lang_label") + ":", color = palette.textMuted, fontSize = 11.5.sp)
+                            listOf("auto", "uk", "en", "pl", "de", "es", "fr").forEach { code ->
+                                ChoicePill(state.audioLang == code, code.uppercase(Locale.ROOT), palette) { vm.setAudioLang(code) }
+                            }
+                        }
                     }
-                    OptionChip(
-                        checked = state.wholePlaylist,
-                        label = I18n.tr(state.lang, "playlist"),
-                        onClick = vm::toggleWholePlaylist,
-                    )
                 }
             }
         }
 
-        // Download / Stop Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        // Primary Download / + Queue + Stop buttons
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { if (state.downloading) vm.cancelDownload() else vm.startDownload() },
-                enabled = !state.stopping,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (state.downloading) Color(0xFF3A3A44) else AccentRed,
-                ),
+                onClick = {
+                    if (
+                        !state.downloading &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        vm.startDownload()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                 shape = RoundedCornerShape(13.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp),
+                modifier = Modifier.weight(1f).height(52.dp),
             ) {
                 Text(
-                    text = when {
-                        state.stopping -> I18n.tr(state.lang, "stopping")
-                        state.downloading -> I18n.tr(state.lang, "stop")
-                        else -> I18n.tr(state.lang, "download")
-                    },
+                    text = if (state.downloading) I18n.tr(state.lang, "add_to_queue") else I18n.tr(state.lang, "download"),
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                 )
+            }
+            if (state.downloading) {
+                Button(
+                    onClick = vm::cancelDownload,
+                    enabled = !state.stopping,
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.card),
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    shape = RoundedCornerShape(13.dp),
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    Text(I18n.tr(state.lang, if (state.stopping) "stopping" else "stop"), color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
@@ -786,80 +1368,86 @@ private fun DownloadTab(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (state.downloading) {
                 if (state.progress < 0f) {
-                    LinearProgressIndicator(
-                        color = AccentRed,
-                        trackColor = CardBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                    )
+                    LinearProgressIndicator(color = palette.accent, trackColor = palette.card, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)))
                 } else {
-                    LinearProgressIndicator(
-                        progress = { state.progress },
-                        color = AccentRed,
-                        trackColor = CardBg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                    )
+                    LinearProgressIndicator(progress = { state.progress }, color = palette.accent, trackColor = palette.card, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)))
                 }
             }
             Text(
                 text = state.statusText,
                 color = when {
                     state.statusIsError -> Color(0xFFFF6B6B)
-                    state.lastDownloadedItem != null && !state.downloading -> OkGreen
-                    else -> TextMuted
+                    state.lastDownloadedItem != null && !state.downloading -> palette.okGreen
+                    else -> palette.textMuted
                 },
                 fontSize = 13.sp,
             )
+        }
+
+        // Queue card
+        if (state.queue.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(13.dp),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(I18n.tr(state.lang, "queue_title", "n" to state.queue.size), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = vm::clearQueue) { Text(I18n.tr(state.lang, "queue_clear"), color = palette.textMuted, fontSize = 12.sp) }
+                    }
+                    state.queue.forEach { qItem ->
+                        Surface(shape = RoundedCornerShape(9.dp), color = palette.inputBg, modifier = Modifier.fillMaxWidth()) {
+                            Row(modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(qItem.label, color = palette.textPrimary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(qItem.platformLabel, color = palette.textMuted, fontSize = 10.5.sp)
+                                }
+                                IconButton(onClick = { vm.moveQueueItem(qItem.id, -1) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Up", tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { vm.moveQueueItem(qItem.id, 1) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.ArrowDownward, contentDescription = "Down", tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { vm.removeFromQueue(qItem.id) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFFFF6B6B), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Post-download quick card
         state.lastDownloadedItem?.takeIf { !state.downloading }?.let { doneItem ->
             Surface(
                 shape = RoundedCornerShape(13.dp),
-                color = CardBg,
-                border = BorderStroke(1.dp, OkGreen.copy(alpha = 0.45f)),
+                color = palette.card,
+                border = BorderStroke(1.dp, palette.okGreen.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = doneItem.title,
-                            color = TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${doneItem.ext} · ${MainViewModel.formatSize(doneItem.sizeBytes)}",
-                            color = TextMuted,
-                            fontSize = 12.sp,
-                        )
+                        Text(doneItem.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${doneItem.ext} · ${MainViewModel.formatSize(doneItem.sizeBytes)}", color = palette.textMuted, fontSize = 12.sp)
                     }
                     Button(
                         onClick = { vm.playItem(doneItem) },
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentRed),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color.White)
                         Spacer(Modifier.width(4.dp))
-                        Text(I18n.tr(state.lang, "play_now"), fontSize = 12.sp)
+                        Text(I18n.tr(state.lang, "play_now"), fontSize = 12.sp, color = Color.White)
                     }
                     IconButton(onClick = { onOpenExternal(doneItem) }) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = I18n.tr(state.lang, "open_ext"), tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = I18n.tr(state.lang, "open_ext"), tint = palette.textPrimary)
                     }
                     IconButton(onClick = { onShareItem(doneItem) }) {
-                        Icon(Icons.Default.Share, contentDescription = I18n.tr(state.lang, "share"), tint = TextPrimary)
+                        Icon(Icons.Default.Share, contentDescription = I18n.tr(state.lang, "share"), tint = palette.textPrimary)
                     }
                 }
             }
@@ -867,26 +1455,22 @@ private fun DownloadTab(
 
         // Engine footer
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = if (state.engineReady) "FFmpeg ✓  ·  QuickJS ✓" else I18n.tr(state.lang, "init_engine"),
-                color = TextMuted,
+                color = palette.textMuted,
                 fontSize = 12.sp,
             )
             Text(
                 text = I18n.tr(state.lang, state.updateStatusKey, "v" to state.ytdlpVersion),
-                color = if (state.updateStatusKey == "upd_ready" || state.updateStatusKey == "upd_latest") OkGreen else TextMuted,
+                color = if (state.updateStatusKey == "upd_ready" || state.updateStatusKey == "upd_latest") palette.okGreen else palette.textMuted,
                 fontSize = 12.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(enabled = !state.updatingYtDlp && !state.downloading) {
-                        vm.manualUpdateYtDlp()
-                    }
+                    .clickable(enabled = !state.updatingYtDlp && !state.downloading) { vm.manualUpdateYtDlp() }
                     .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
@@ -896,6 +1480,7 @@ private fun DownloadTab(
 @Composable
 private fun LibraryTab(
     state: UiState,
+    palette: AppPalette,
     vm: MainViewModel,
     onPickFolder: () -> Unit,
     onShareItem: (MediaItem) -> Unit,
@@ -904,58 +1489,43 @@ private fun LibraryTab(
     var sortMenuOpen by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Search bar
         OutlinedTextField(
             value = state.libQuery,
             onValueChange = vm::setLibQuery,
             singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted) },
             trailingIcon = {
                 if (state.libQuery.isNotEmpty()) {
                     IconButton(onClick = { vm.setLibQuery("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "Clear", tint = TextMuted)
+                        Icon(Icons.Default.Clear, contentDescription = "Clear", tint = palette.textMuted)
                     }
                 }
             },
-            placeholder = { Text(I18n.tr(state.lang, "lib_search"), color = TextMuted, fontSize = 13.sp) },
+            placeholder = { Text(I18n.tr(state.lang, "lib_search"), color = palette.textMuted, fontSize = 13.sp) },
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = InputBg,
-                unfocusedContainerColor = InputBg,
-                focusedBorderColor = AccentRed,
-                unfocusedBorderColor = CardBorder,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                cursorColor = AccentRed,
+                focusedContainerColor = palette.inputBg,
+                unfocusedContainerColor = palette.inputBg,
+                focusedBorderColor = palette.accent,
+                unfocusedBorderColor = palette.cardBorder,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                cursorColor = palette.accent,
             ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth(),
         )
 
-        // Filter pills + Sort dropdown
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    "all" to I18n.tr(state.lang, "lib_all"),
-                    "video" to I18n.tr(state.lang, "lib_video"),
-                    "audio" to I18n.tr(state.lang, "lib_audio"),
-                ).forEach { (key, label) ->
-                    ChoicePill(
-                        selected = state.libFilter == key,
-                        label = label,
-                        onClick = { vm.setLibFilter(key) }
-                    )
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
+                    val lbl = if (key == "favorites") "❤️" else I18n.tr(state.lang, trKey)
+                    ChoicePill(state.libFilter == key, lbl, palette) { vm.setLibFilter(key) }
                 }
             }
-
+            Spacer(Modifier.width(6.dp))
             Box {
                 val sortLabelKey = when (state.libSort) {
                     "oldest" -> "sort_oldest"
@@ -963,155 +1533,100 @@ private fun LibraryTab(
                     "size" -> "sort_size"
                     else -> "sort_newest"
                 }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = CardBg,
-                    border = BorderStroke(1.dp, CardBorder),
-                    onClick = { sortMenuOpen = true },
-                ) {
-                    Text(
-                        text = "${I18n.tr(state.lang, sortLabelKey)} ▾",
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
+                Surface(shape = RoundedCornerShape(10.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = { sortMenuOpen = true }) {
+                    Text("${I18n.tr(state.lang, sortLabelKey)} ▾", color = palette.textPrimary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp))
                 }
-                DropdownMenu(
-                    expanded = sortMenuOpen,
-                    onDismissRequest = { sortMenuOpen = false },
-                    containerColor = CardBg,
-                ) {
-                    listOf(
-                        "newest" to "sort_newest",
-                        "oldest" to "sort_oldest",
-                        "name" to "sort_name",
-                        "size" to "sort_size",
-                    ).forEach { (sKey, trKey) ->
+                DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }, containerColor = palette.card) {
+                    listOf("newest" to "sort_newest", "oldest" to "sort_oldest", "name" to "sort_name", "size" to "sort_size").forEach { (sKey, trKey) ->
                         DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = I18n.tr(state.lang, trKey),
-                                    color = if (state.libSort == sKey) AccentRed else TextPrimary,
-                                )
-                            },
-                            onClick = {
-                                sortMenuOpen = false
-                                vm.setLibSort(sKey)
-                            }
+                            text = { Text(I18n.tr(state.lang, trKey), color = if (state.libSort == sKey) palette.accent else palette.textPrimary) },
+                            onClick = { sortMenuOpen = false; vm.setLibSort(sKey) }
                         )
                     }
                 }
             }
         }
 
-        // Stats + Folder & Refresh actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            val statsText = if (state.scanningCount != null) {
-                I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
-            } else {
-                I18n.tr(
-                    state.lang,
-                    "lib_stats",
-                    "n" to state.libraryItems.size,
-                    "size" to MainViewModel.formatSize(state.totalLibraryBytes),
-                )
-            }
-            Text(text = statsText, color = TextMuted, fontSize = 12.sp)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            val statsText = if (state.scanningCount != null) I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
+            else I18n.tr(state.lang, "lib_stats", "n" to state.libraryItems.size, "size" to MainViewModel.formatSize(state.totalLibraryBytes))
+            Text(statsText, color = palette.textMuted, fontSize = 12.sp)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = CardBg,
-                    border = BorderStroke(1.dp, CardBorder),
-                    onClick = onPickFolder,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(15.dp))
+                Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = onPickFolder) {
+                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(I18n.tr(state.lang, "lib_add_folder"), color = TextPrimary, fontSize = 12.sp)
+                        Text(I18n.tr(state.lang, "lib_add_folder"), color = palette.textPrimary, fontSize = 12.sp)
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = CardBg,
-                    border = BorderStroke(1.dp, CardBorder),
-                    onClick = vm::refreshLibrary,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(15.dp))
+                Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = vm::refreshLibrary) {
+                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(I18n.tr(state.lang, "lib_refresh"), color = TextPrimary, fontSize = 12.sp)
+                        Text(I18n.tr(state.lang, "lib_refresh"), color = palette.textPrimary, fontSize = 12.sp)
                     }
                 }
+            }
+        }
+
+        if (state.libFilter == "playlists") {
+            var newPlOpen by remember { mutableStateOf(false) }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                state.playlists.forEach { pl ->
+                    ChoicePill(state.activePlaylistId == pl.id, pl.name, palette) { vm.setActivePlaylist(pl.id) }
+                }
+                OutlinedButton(onClick = { newPlOpen = true }, border = BorderStroke(1.dp, palette.accent), shape = RoundedCornerShape(9.dp)) {
+                    Text(I18n.tr(state.lang, "pl_new"), color = palette.accent, fontSize = 11.5.sp)
+                }
+            }
+            if (newPlOpen) {
+                var nm by remember { mutableStateOf("") }
+                AlertDialog(
+                    onDismissRequest = { newPlOpen = false },
+                    containerColor = palette.card,
+                    title = { Text(I18n.tr(state.lang, "lib_playlists"), color = palette.textPrimary) },
+                    text = { OutlinedTextField(value = nm, onValueChange = { nm = it }, singleLine = true) },
+                    confirmButton = { Button(onClick = { vm.createPlaylist(nm); newPlOpen = false }, colors = ButtonDefaults.buttonColors(containerColor = palette.accent)) { Text("OK", color = Color.White) } },
+                )
             }
         }
 
         if (state.libraryItems.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.VideoLibrary,
-                        contentDescription = null,
-                        tint = TextMuted,
-                        modifier = Modifier.size(48.dp),
-                    )
+                    Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(48.dp))
                     Spacer(Modifier.height(12.dp))
-                    val emptyTitle = if (state.totalLibraryCount == 0) {
-                        I18n.tr(state.lang, "lib_empty_title")
-                    } else {
-                        I18n.tr(state.lang, "lib_no_match")
-                    }
-                    Text(emptyTitle, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    val emptyTitle = if (state.totalLibraryCount == 0) I18n.tr(state.lang, "lib_empty_title") else I18n.tr(state.lang, "lib_no_match")
+                    Text(emptyTitle, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     if (state.totalLibraryCount == 0) {
                         Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = I18n.tr(state.lang, "lib_empty_sub"),
-                            color = TextMuted,
-                            fontSize = 13.sp,
-                        )
+                        Text(I18n.tr(state.lang, "lib_empty_sub"), color = palette.textMuted, fontSize = 13.sp)
                         Spacer(Modifier.height(14.dp))
-                        Button(
-                            onClick = onPickFolder,
-                            colors = ButtonDefaults.buttonColors(containerColor = AccentRed),
-                            shape = RoundedCornerShape(11.dp),
-                        ) {
-                            Text(I18n.tr(state.lang, "lib_pick_folder"))
+                        Button(onClick = onPickFolder, colors = ButtonDefaults.buttonColors(containerColor = palette.accent), shape = RoundedCornerShape(11.dp)) {
+                            Text(I18n.tr(state.lang, "lib_pick_folder"), color = Color.White)
                         }
                     }
                 }
             }
         } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 12.dp), modifier = Modifier.fillMaxSize()) {
                 items(state.libraryItems, key = { it.id }) { item ->
                     val isCurrent = state.currentPlayerItem?.id == item.id
                     LibraryCard(
                         item = item,
                         lang = state.lang,
+                        palette = palette,
+                        playlists = state.playlists,
                         isCurrent = isCurrent,
                         isPlaying = isCurrent && state.isPlaying,
                         onPlay = { vm.playItem(item) },
                         onRedownload = { vm.redownloadItem(item) },
                         onShare = { onShareItem(item) },
                         onOpenExternal = { onOpenExternal(item) },
+                        onToggleFavorite = { vm.toggleFavorite(item) },
+                        onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
+                        onEditTags = { vm.openTagEditor(item) },
                         onDelete = { vm.askRemoveItem(item) },
                     )
                 }
@@ -1124,61 +1639,52 @@ private fun LibraryTab(
 private fun LibraryCard(
     item: MediaItem,
     lang: String,
+    palette: AppPalette,
+    playlists: List<UserPlaylist>,
     isCurrent: Boolean,
     isPlaying: Boolean,
     onPlay: () -> Unit,
     onRedownload: () -> Unit,
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onTogglePlaylist: (String) -> Unit,
+    onEditTags: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(13.dp),
-        color = CardBg,
-        border = BorderStroke(1.dp, if (isCurrent) AccentRed else CardBorder),
+        color = palette.card,
+        border = BorderStroke(1.dp, if (isCurrent) palette.accent else palette.cardBorder),
         onClick = { if (item.exists) onPlay() },
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier
-                    .size(width = 104.dp, height = 59.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF121216)),
+                modifier = Modifier.size(width = 104.dp, height = 59.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF121216)),
                 contentAlignment = Alignment.Center,
             ) {
                 if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                    AsyncImage(
-                        model = File(item.thumbPath),
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    AsyncImage(model = File(item.thumbPath), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
-                    Icon(
-                        imageVector = if (item.kind == "audio") Icons.Default.MusicNote else Icons.Default.Videocam,
-                        contentDescription = null,
-                        tint = TextMuted,
-                    )
+                    Icon(if (item.kind == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted)
                 }
                 if (item.durationSec > 0L) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(4.dp)
+                            .padding(bottom = if (item.lastPositionMs > 5000L) 6.dp else 4.dp, end = 4.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(Color.Black.copy(alpha = 0.78f))
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     ) {
-                        Text(
-                            text = MainViewModel.formatDuration(item.durationSec),
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Text(MainViewModel.formatDuration(item.durationSec), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (item.lastPositionMs > 5000L && item.durationSec >= 60L) {
+                    val frac = (item.lastPositionMs.toFloat() / (item.durationSec * 1000f)).coerceIn(0.03f, 1f)
+                    Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.55f))) {
+                        Box(modifier = Modifier.fillMaxWidth(frac).height(3.dp).background(palette.accent))
                     }
                 }
             }
@@ -1186,66 +1692,81 @@ private fun LibraryCard(
             Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    color = TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(item.title, color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
-                val sub = if (!item.exists) {
-                    I18n.tr(lang, "lib_missing")
-                } else {
-                    listOfNotNull(
-                        item.channel.takeIf { it.isNotBlank() },
-                        item.ext.takeIf { it.isNotBlank() },
-                        item.resolution.takeIf { it.isNotBlank() },
-                        MainViewModel.formatSize(item.sizeBytes),
-                    ).joinToString(" · ")
-                }
-                Text(
-                    text = sub,
-                    color = if (!item.exists) Color(0xFFFF6B6B) else TextMuted,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val sub = if (!item.exists) I18n.tr(lang, "lib_missing")
+                else listOfNotNull(
+                    item.channel.takeIf { it.isNotBlank() },
+                    item.ext.takeIf { it.isNotBlank() },
+                    item.resolution.takeIf { it.isNotBlank() },
+                    MainViewModel.formatSize(item.sizeBytes),
+                ).joinToString(" · ")
+                Text(sub, color = if (!item.exists) Color(0xFFFF6B6B) else palette.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             Spacer(Modifier.width(6.dp))
 
             if (item.exists) {
+                var menuOpen by remember { mutableStateOf(false) }
                 Surface(
                     shape = RoundedCornerShape(9.dp),
-                    color = if (isCurrent) AccentRed else Color(0xFF2B2B34),
+                    color = if (isCurrent) palette.accent else palette.inputBg,
                     onClick = onPlay,
                     modifier = Modifier.size(36.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play", tint = if (isCurrent) Color.White else palette.textPrimary, modifier = Modifier.size(20.dp))
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = palette.textMuted, modifier = Modifier.size(20.dp))
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = palette.card) {
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(lang, "fav_toggle"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = null, tint = if (item.favorite) palette.accent else palette.textMuted) },
+                            onClick = { menuOpen = false; onToggleFavorite() }
+                        )
+                        playlists.take(4).forEach { pl ->
+                            val inside = item.id in pl.itemIds
+                            DropdownMenuItem(
+                                text = { Text("${if (inside) "✓ " else ""}${pl.name}", color = palette.textPrimary) },
+                                leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = palette.textMuted) },
+                                onClick = { menuOpen = false; onTogglePlaylist(pl.id) }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(lang, "edit_tags"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = palette.textMuted) },
+                            onClick = { menuOpen = false; onEditTags() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(lang, "share"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = palette.textMuted) },
+                            onClick = { menuOpen = false; onShare() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(lang, "open_ext"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = palette.textMuted) },
+                            onClick = { menuOpen = false; onOpenExternal() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(lang, "menu_delete"), color = Color(0xFFFF6B6B)) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, contentDescription = null, tint = Color(0xFFFF6B6B)) },
+                            onClick = { menuOpen = false; onDelete() }
                         )
                     }
                 }
-                IconButton(onClick = onShare, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Share, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+            } else {
+                if (item.sourceUrl != null) {
+                    TextButton(onClick = onRedownload) {
+                        Text(I18n.tr(lang, "lib_redownload"), color = palette.accent, fontSize = 12.sp)
+                    }
                 }
-                IconButton(onClick = onOpenExternal, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = TextMuted, modifier = Modifier.size(18.dp))
+                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = palette.textMuted, modifier = Modifier.size(18.dp))
                 }
-            } else if (item.sourceUrl != null) {
-                TextButton(onClick = onRedownload) {
-                    Text(I18n.tr(lang, "lib_redownload"), color = AccentRed, fontSize = 12.sp)
-                }
-            }
-
-            IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = TextMuted, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -1254,6 +1775,7 @@ private fun LibraryCard(
 @Composable
 private fun InlineMiniPlayer(
     state: UiState,
+    palette: AppPalette,
     onTogglePlayPause: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
@@ -1266,168 +1788,92 @@ private fun InlineMiniPlayer(
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
-    val fraction = if (dragging) {
-        dragFraction
-    } else {
-        (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-    }
+    val fraction = if (dragging) dragFraction else (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
     val curSec = ((fraction * totalMs).toLong() / 1000L).coerceAtLeast(0L)
     val totSec = (state.durationMs / 1000L).coerceAtLeast(item.durationSec)
 
     Surface(
-        color = Color(0xFF1B1B22),
-        border = BorderStroke(1.dp, CardBorder),
+        color = palette.card,
+        border = BorderStroke(1.dp, palette.cardBorder),
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF111115))
-                        .clickable { onExpand() },
+                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF111115)).clickable { onExpand() },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                        AsyncImage(
-                            model = File(item.thumbPath),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        AsyncImage(model = File(item.thumbPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = AccentRed)
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accent)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onExpand() }
-                ) {
-                    Text(
-                        text = item.title,
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "),
-                        color = TextMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(modifier = Modifier.weight(1f).clickable { onExpand() }) {
+                    Text(item.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "), color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
                 IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = TextPrimary)
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = palette.textPrimary)
                 }
-                Surface(
-                    shape = CircleShape,
-                    color = AccentRed,
-                    onClick = onTogglePlayPause,
-                    modifier = Modifier.size(36.dp),
-                ) {
+                Surface(shape = CircleShape, color = palette.accent, onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Play/Pause",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = TextPrimary)
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = palette.textPrimary)
                 }
                 IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.OpenInFull, contentDescription = "Expand", tint = TextMuted, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.OpenInFull, contentDescription = "Expand", tint = palette.textMuted, modifier = Modifier.size(17.dp))
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMuted, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted, modifier = Modifier.size(18.dp))
                 }
             }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(MainViewModel.formatDuration(curSec), color = TextMuted, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(MainViewModel.formatDuration(curSec), color = palette.textMuted, fontSize = 11.sp)
                 Slider(
                     value = fraction,
-                    onValueChange = { v ->
-                        dragging = true
-                        dragFraction = v
-                    },
-                    onValueChangeFinished = {
-                        val target = (dragFraction * totalMs).toLong()
-                        dragging = false
-                        onSeekTo(target)
-                    },
-                    colors = SliderDefaults.colors(
-                        thumbColor = AccentRed,
-                        activeTrackColor = AccentRed,
-                        inactiveTrackColor = CardBorder,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 8.dp)
-                        .height(26.dp),
+                    onValueChange = { v -> dragging = true; dragFraction = v },
+                    onValueChangeFinished = { val target = (dragFraction * totalMs).toLong(); dragging = false; onSeekTo(target) },
+                    colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent, inactiveTrackColor = palette.cardBorder),
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(26.dp),
                 )
-                Text(MainViewModel.formatDuration(totSec), color = TextMuted, fontSize = 11.sp)
+                Text(MainViewModel.formatDuration(totSec), color = palette.textMuted, fontSize = 11.sp)
             }
         }
     }
 }
 
 @Composable
-private fun ModeButton(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+private fun ModeButton(selected: Boolean, label: String, palette: AppPalette, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) AccentRed else InputBg,
-        border = BorderStroke(1.dp, if (selected) AccentRed else CardBorder),
+        color = if (selected) palette.accent else palette.inputBg,
+        border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
         onClick = onClick,
         modifier = modifier,
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 10.dp),
-        ) {
-            Text(
-                text = label,
-                color = if (selected) Color.White else TextPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+            Text(label, color = if (selected) Color.White else palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
 
 @Composable
-private fun ChoicePill(
-    selected: Boolean,
-    label: String,
-    onClick: () -> Unit,
-) {
+private fun ChoicePill(selected: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(9.dp),
-        color = if (selected) AccentRed else InputBg,
-        border = BorderStroke(1.dp, if (selected) AccentRed else CardBorder),
+        color = if (selected) palette.accent else palette.inputBg,
+        border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
         onClick = onClick,
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else TextPrimary,
+            color = if (selected) Color.White else palette.textPrimary,
             fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1436,26 +1882,22 @@ private fun ChoicePill(
 }
 
 @Composable
-private fun OptionChip(
-    checked: Boolean,
-    label: String,
-    onClick: () -> Unit,
-) {
+private fun OptionChip(checked: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
     FilterChip(
         selected = checked,
         onClick = onClick,
         label = { Text(label, fontSize = 12.sp) },
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = AccentRed.copy(alpha = 0.22f),
-            selectedLabelColor = Color.White,
-            containerColor = InputBg,
-            labelColor = TextMuted,
+            selectedContainerColor = palette.accent.copy(alpha = 0.22f),
+            selectedLabelColor = palette.textPrimary,
+            containerColor = palette.inputBg,
+            labelColor = palette.textMuted,
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
             selected = checked,
-            borderColor = CardBorder,
-            selectedBorderColor = AccentRed,
+            borderColor = palette.cardBorder,
+            selectedBorderColor = palette.accent,
         )
     )
 }

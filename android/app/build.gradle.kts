@@ -14,11 +14,16 @@ android {
         applicationId = "com.shemeliak.ytdownloader"
         minSdk = 24
         targetSdk = 35
-        versionCode = 240
-        versionName = "2.4.0"
+        versionCode = 300
+        versionName = "3.0.0"
+    }
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = true
         }
     }
 
@@ -90,4 +95,5 @@ dependencies {
     val media3Ver = "1.5.1"
     implementation("androidx.media3:media3-exoplayer:$media3Ver")
     implementation("androidx.media3:media3-ui:$media3Ver")
+    implementation("androidx.media3:media3-session:$media3Ver")
 }

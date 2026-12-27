@@ -18,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 data class MediaItem(
     val id: String,
@@ -34,6 +35,49 @@ data class MediaItem(
     val thumbPath: String?,
     val addedAt: Long,
     val exists: Boolean = true,
+    val platform: String = "",
+    val lastPositionMs: Long = 0L,
+    val favorite: Boolean = false,
+)
+
+data class UserPlaylist(
+    val id: String,
+    val name: String,
+    val itemIds: List<String> = emptyList(),
+)
+
+data class SyncedPlaylist(
+    val id: String,
+    val title: String,
+    val url: String,
+    val mode: String = "audio",
+    val format: String = "mp3",
+    val quality: String = "best",
+    val lastSyncMs: Long = 0L,
+)
+
+data class HistoryEntry(
+    val url: String,
+    val title: String,
+    val platform: String = "",
+    val tsMs: Long = System.currentTimeMillis(),
+    val mode: String = "video",
+    val format: String = "MP4",
+)
+
+data class UsageStats(
+    val downloadsTotal: Int = 0,
+    val listenSeconds: Long = 0L,
+    val channelPlays: Map<String, Long> = emptyMap(),
+)
+
+data class StorageBreakdown(
+    val videoBytes: Long = 0L,
+    val videoCount: Int = 0,
+    val audioBytes: Long = 0L,
+    val audioCount: Int = 0,
+    val cacheBytes: Long = 0L,
+    val largest: List<MediaItem> = emptyList(),
 )
 
 class LibraryRepo(private val context: Context) {
@@ -42,6 +86,14 @@ class LibraryRepo(private val context: Context) {
     private val thumbsDir = File(context.filesDir, "thumbs").apply { mkdirs() }
     private val items = mutableListOf<MediaItem>()
     private val treeUris = mutableSetOf<String>()
+    private val playlists = mutableListOf<UserPlaylist>()
+    private val syncedPlaylists = mutableListOf<SyncedPlaylist>()
+    private val history = mutableListOf<HistoryEntry>()
+    private var downloadsTotal = 0
+    private var listenSeconds = 0L
+    private val channelPlays = mutableMapOf<String, Long>()
+    private val existsCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+    private val existsCacheTtlMs = 15_000L
 
     companion object {
         val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v")
@@ -100,6 +152,12 @@ class LibraryRepo(private val context: Context) {
         synchronized(lock) {
             items.clear()
             treeUris.clear()
+            playlists.clear()
+            syncedPlaylists.clear()
+            history.clear()
+            channelPlays.clear()
+            downloadsTotal = 0
+            listenSeconds = 0L
             if (!dbFile.exists()) return
             try {
                 val root = JSONObject(dbFile.readText(Charsets.UTF_8))
@@ -128,8 +186,62 @@ class LibraryRepo(private val context: Context) {
                             sourceUrl = o.optString("sourceUrl", "").ifBlank { null },
                             thumbPath = o.optString("thumbPath", "").ifBlank { null },
                             addedAt = o.optLong("addedAt", System.currentTimeMillis()),
+                            platform = o.optString("platform", ""),
+                            lastPositionMs = o.optLong("lastPositionMs", 0L),
+                            favorite = o.optBoolean("favorite", false),
                         )
                     )
+                }
+                val pArr = root.optJSONArray("playlists") ?: JSONArray()
+                for (i in 0 until pArr.length()) {
+                    val o = pArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val name = o.optString("name")
+                    if (id.isBlank() || name.isBlank()) continue
+                    val idArr = o.optJSONArray("itemIds") ?: JSONArray()
+                    val ids = (0 until idArr.length()).mapNotNull { idArr.optString(it).takeIf(String::isNotBlank) }
+                    playlists.add(UserPlaylist(id, name, ids))
+                }
+                val sArr = root.optJSONArray("syncedPlaylists") ?: JSONArray()
+                for (i in 0 until sArr.length()) {
+                    val o = sArr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val u = o.optString("url")
+                    if (id.isBlank() || u.isBlank()) continue
+                    syncedPlaylists.add(
+                        SyncedPlaylist(
+                            id = id,
+                            title = o.optString("title", u),
+                            url = u,
+                            mode = o.optString("mode", "audio"),
+                            format = o.optString("format", "mp3"),
+                            quality = o.optString("quality", "best"),
+                            lastSyncMs = o.optLong("lastSyncMs", 0L),
+                        )
+                    )
+                }
+                val hArr = root.optJSONArray("history") ?: JSONArray()
+                for (i in 0 until hArr.length()) {
+                    val o = hArr.optJSONObject(i) ?: continue
+                    val u = o.optString("url")
+                    if (u.isBlank()) continue
+                    history.add(
+                        HistoryEntry(
+                            url = u,
+                            title = o.optString("title", u),
+                            platform = o.optString("platform", ""),
+                            tsMs = o.optLong("tsMs", 0L),
+                            mode = o.optString("mode", "video"),
+                            format = o.optString("format", "MP4"),
+                        )
+                    )
+                }
+                root.optJSONObject("stats")?.let { st ->
+                    downloadsTotal = st.optInt("downloadsTotal", 0)
+                    listenSeconds = st.optLong("listenSeconds", 0L)
+                    st.optJSONObject("channelPlays")?.let { cp ->
+                        cp.keys().forEach { k -> channelPlays[k] = cp.optLong(k, 0L) }
+                    }
                 }
             } catch (_: Exception) {
             }
@@ -139,7 +251,7 @@ class LibraryRepo(private val context: Context) {
     private fun saveLocked() {
         try {
             val root = JSONObject()
-            root.put("version", 1)
+            root.put("version", 2)
             val fArr = JSONArray()
             treeUris.forEach { fArr.put(it) }
             root.put("folders", fArr)
@@ -159,9 +271,51 @@ class LibraryRepo(private val context: Context) {
                 if (it.sourceUrl != null) o.put("sourceUrl", it.sourceUrl)
                 if (it.thumbPath != null) o.put("thumbPath", it.thumbPath)
                 o.put("addedAt", it.addedAt)
+                if (it.platform.isNotBlank()) o.put("platform", it.platform)
+                if (it.lastPositionMs > 0L) o.put("lastPositionMs", it.lastPositionMs)
+                if (it.favorite) o.put("favorite", true)
                 arr.put(o)
             }
             root.put("items", arr)
+            val pArr = JSONArray()
+            for (pl in playlists) {
+                pArr.put(JSONObject().apply {
+                    put("id", pl.id)
+                    put("name", pl.name)
+                    put("itemIds", JSONArray(pl.itemIds))
+                })
+            }
+            root.put("playlists", pArr)
+            val sArr = JSONArray()
+            for (sp in syncedPlaylists) {
+                sArr.put(JSONObject().apply {
+                    put("id", sp.id)
+                    put("title", sp.title)
+                    put("url", sp.url)
+                    put("mode", sp.mode)
+                    put("format", sp.format)
+                    put("quality", sp.quality)
+                    put("lastSyncMs", sp.lastSyncMs)
+                })
+            }
+            root.put("syncedPlaylists", sArr)
+            val hArr = JSONArray()
+            for (h in history.take(200)) {
+                hArr.put(JSONObject().apply {
+                    put("url", h.url)
+                    put("title", h.title)
+                    put("platform", h.platform)
+                    put("tsMs", h.tsMs)
+                    put("mode", h.mode)
+                    put("format", h.format)
+                })
+            }
+            root.put("history", hArr)
+            root.put("stats", JSONObject().apply {
+                put("downloadsTotal", downloadsTotal)
+                put("listenSeconds", listenSeconds)
+                put("channelPlays", JSONObject(channelPlays))
+            })
             val tmp = File(context.filesDir, "library.json.tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)
             if (dbFile.exists()) dbFile.delete()
@@ -177,7 +331,12 @@ class LibraryRepo(private val context: Context) {
     }
 
     private fun uriExists(uriStr: String): Boolean {
-        return try {
+        val now = System.currentTimeMillis()
+        val cached = existsCache[uriStr]
+        if (cached != null && now - cached.second < existsCacheTtlMs) {
+            return cached.first
+        }
+        val ok = try {
             val uri = Uri.parse(uriStr)
             if (uri.scheme == "file") {
                 File(uri.path ?: return false).exists()
@@ -187,14 +346,26 @@ class LibraryRepo(private val context: Context) {
         } catch (_: Exception) {
             false
         }
+        existsCache[uriStr] = ok to now
+        return ok
     }
 
-    fun listItems(filter: String = "all", query: String = "", sort: String = "newest"): List<MediaItem> {
+    fun listItems(
+        filter: String = "all",
+        query: String = "",
+        sort: String = "newest",
+        playlistId: String? = null,
+    ): List<MediaItem> {
         val q = query.trim().lowercase(Locale.ROOT)
-        val snap = synchronized(lock) { items.toList() }
+        val (snap, plSet) = synchronized(lock) {
+            val set = if (playlistId != null) playlists.firstOrNull { it.id == playlistId }?.itemIds?.toSet() ?: emptySet() else null
+            items.toList() to set
+        }
         val filtered = snap.mapNotNull { raw ->
+            if (plSet != null && raw.id !in plSet) return@mapNotNull null
             if (filter == "video" && raw.kind != "video") return@mapNotNull null
             if (filter == "audio" && raw.kind != "audio") return@mapNotNull null
+            if (filter == "favorites" && !raw.favorite) return@mapNotNull null
             if (q.isNotEmpty()) {
                 val hay = "${raw.title} ${raw.channel} ${raw.ext} ${raw.displayName}".lowercase(Locale.ROOT)
                 if (!hay.contains(q)) return@mapNotNull null
@@ -207,6 +378,223 @@ class LibraryRepo(private val context: Context) {
             "size" -> filtered.sortedByDescending { it.sizeBytes }
             else -> filtered.sortedByDescending { it.addedAt }
         }
+    }
+
+    fun toggleFavorite(id: String): Boolean = synchronized(lock) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized false
+        val nxt = !items[idx].favorite
+        items[idx] = items[idx].copy(favorite = nxt)
+        saveLocked()
+        nxt
+    }
+
+    fun listPlaylists(): List<UserPlaylist> = synchronized(lock) { playlists.toList() }
+
+    fun createPlaylist(name: String): UserPlaylist? {
+        val clean = name.trim().take(60)
+        if (clean.isBlank()) return null
+        val pl = UserPlaylist(makeId("$clean:${System.currentTimeMillis()}"), clean, emptyList())
+        synchronized(lock) {
+            playlists.add(pl)
+            saveLocked()
+        }
+        return pl
+    }
+
+    fun deletePlaylist(id: String) = synchronized(lock) {
+        if (playlists.removeAll { it.id == id }) saveLocked()
+    }
+
+    fun toggleItemInPlaylist(playlistId: String, itemId: String) = synchronized(lock) {
+        val idx = playlists.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return@synchronized
+        val cur = playlists[idx]
+        val nxt = cur.itemIds.toMutableList()
+        if (!nxt.remove(itemId)) nxt.add(itemId)
+        playlists[idx] = cur.copy(itemIds = nxt)
+        saveLocked()
+    }
+
+    fun listSyncedPlaylists(): List<SyncedPlaylist> = synchronized(lock) { syncedPlaylists.toList() }
+
+    fun addSyncedPlaylist(title: String, url: String, mode: String, format: String, quality: String): SyncedPlaylist? {
+        val u = url.trim()
+        if (u.isBlank()) return null
+        val id = makeId(u)
+        val sp = SyncedPlaylist(id, title.ifBlank { u }.take(80), u, mode, format, quality, 0L)
+        synchronized(lock) {
+            syncedPlaylists.removeAll { it.id == id }
+            syncedPlaylists.add(sp)
+            saveLocked()
+        }
+        return sp
+    }
+
+    fun removeSyncedPlaylist(id: String) = synchronized(lock) {
+        if (syncedPlaylists.removeAll { it.id == id }) saveLocked()
+    }
+
+    fun markSynced(id: String) = synchronized(lock) {
+        val idx = syncedPlaylists.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            syncedPlaylists[idx] = syncedPlaylists[idx].copy(lastSyncMs = System.currentTimeMillis())
+            saveLocked()
+        }
+    }
+
+    fun archiveFile(syncId: String): File =
+        File(context.filesDir, "archives").apply { mkdirs() }.let { File(it, "$syncId.txt") }
+
+    private fun canonicalKey(url: String?): String {
+        val u = (url ?: "").trim()
+        if (u.isBlank()) return ""
+        extractYtId(u)?.let { return "yt:$it" }
+        Regex("open\\.spotify\\.com/(?:intl-[a-z-]+/)?(track|album|playlist)/([A-Za-z0-9]+)", RegexOption.IGNORE_CASE)
+            .find(u)?.let { return "sp:${it.groupValues[1].lowercase(Locale.ROOT)}:${it.groupValues[2]}" }
+        Regex("deezer\\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(track|album|playlist)/(\\d+)", RegexOption.IGNORE_CASE)
+            .find(u)?.let { return "dz:${it.groupValues[1].lowercase(Locale.ROOT)}:${it.groupValues[2]}" }
+        return u.substringBefore('?').substringBefore('#').trimEnd('/').lowercase(Locale.ROOT)
+    }
+
+    fun findDuplicate(url: String): MediaItem? {
+        val key = canonicalKey(url)
+        if (key.isBlank()) return null
+        val snap = synchronized(lock) { items.toList() }
+        return snap.firstOrNull {
+            uriExists(it.uriString) && (
+                canonicalKey(it.sourceUrl) == key ||
+                    (key.startsWith("yt:") && extractYtId(it.displayName) == key.removePrefix("yt:"))
+                )
+        }
+    }
+
+    fun recordHistory(url: String, title: String, platform: String, mode: String, format: String) = synchronized(lock) {
+        if (url.isBlank()) return@synchronized
+        history.add(0, HistoryEntry(url, title.take(120), platform, System.currentTimeMillis(), mode, format.uppercase(Locale.ROOT)))
+        if (history.size > 200) history.subList(200, history.size).clear()
+        saveLocked()
+    }
+
+    fun listHistory(): List<HistoryEntry> = synchronized(lock) { history.toList() }
+
+    fun clearHistory() = synchronized(lock) {
+        history.clear()
+        saveLocked()
+    }
+
+    fun recordDownloadStat(count: Int = 1) = synchronized(lock) {
+        downloadsTotal += count.coerceAtLeast(0)
+        saveLocked()
+    }
+
+    fun recordPlayStats(channel: String, seconds: Long) = synchronized(lock) {
+        if (seconds <= 0L) return@synchronized
+        listenSeconds += seconds
+        val ch = channel.trim()
+        if (ch.isNotBlank()) channelPlays[ch] = (channelPlays[ch] ?: 0L) + seconds
+        saveLocked()
+    }
+
+    fun getStats(): UsageStats = synchronized(lock) {
+        UsageStats(
+            downloadsTotal = maxOf(downloadsTotal, items.size),
+            listenSeconds = listenSeconds,
+            channelPlays = channelPlays.toMap(),
+        )
+    }
+
+    fun storageBreakdown(): StorageBreakdown {
+        var vb = 0L; var vc = 0; var ab = 0L; var ac = 0
+        val existing = synchronized(lock) { items.toList() }.filter { uriExists(it.uriString) }
+        for (it in existing) {
+            if (it.kind == "audio") { ab += it.sizeBytes; ac++ } else { vb += it.sizeBytes; vc++ }
+        }
+        return StorageBreakdown(vb, vc, ab, ac, cacheStatsBytes(), existing.sortedByDescending { it.sizeBytes }.take(8))
+    }
+
+    fun editItemMetadata(id: String, title: String, channel: String, coverBitmap: Bitmap? = null) {
+        val newThumb = if (coverBitmap != null) saveScaledThumb(coverBitmap, File(thumbsDir, "$id.jpg")) else null
+        synchronized(lock) {
+            val idx = items.indexOfFirst { it.id == id }
+            if (idx < 0) return@synchronized
+            val cur = items[idx]
+            items[idx] = cur.copy(
+                title = title.trim().ifBlank { cur.title },
+                channel = channel.trim(),
+                thumbPath = newThumb ?: cur.thumbPath,
+            )
+            saveLocked()
+        }
+    }
+
+    fun exportBackupJson(): String = synchronized(lock) {
+        val root = JSONObject()
+        root.put("app", "SaveNook")
+        root.put("version", 3)
+        root.put("exported_at", System.currentTimeMillis() / 1000L)
+        val iArr = JSONArray()
+        items.filter { !it.sourceUrl.isNullOrBlank() }.forEach {
+            iArr.put(JSONObject().apply {
+                put("title", it.title)
+                put("channel", it.channel)
+                put("kind", it.kind)
+                put("url", it.sourceUrl)
+                put("favorite", it.favorite)
+            })
+        }
+        root.put("items", iArr)
+        val pArr = JSONArray()
+        playlists.forEach { pl ->
+            val urls = pl.itemIds.mapNotNull { id -> items.firstOrNull { it.id == id }?.sourceUrl }
+            pArr.put(JSONObject().apply { put("name", pl.name); put("urls", JSONArray(urls)) })
+        }
+        root.put("playlists", pArr)
+        val sArr = JSONArray()
+        syncedPlaylists.forEach { sp ->
+            sArr.put(JSONObject().apply {
+                put("title", sp.title); put("url", sp.url); put("mode", sp.mode)
+                put("format", sp.format); put("quality", sp.quality)
+            })
+        }
+        root.put("synced_playlists", sArr)
+        root.toString(2)
+    }
+
+    fun importBackupJson(raw: String): Triple<Int, Int, Int> {
+        val root = JSONObject(raw)
+        var plAdded = 0; var spAdded = 0; var missing = 0
+        synchronized(lock) {
+            val existingKeys = items.mapNotNull { it.sourceUrl?.let(::canonicalKey) }.toSet()
+            val urlToId = items.filter { !it.sourceUrl.isNullOrBlank() }.associate { canonicalKey(it.sourceUrl) to it.id }
+            val iArr = root.optJSONArray("items") ?: JSONArray()
+            for (i in 0 until iArr.length()) {
+                val u = iArr.optJSONObject(i)?.optString("url").orEmpty()
+                if (u.isNotBlank() && canonicalKey(u) !in existingKeys) missing++
+            }
+            val pArr = root.optJSONArray("playlists") ?: JSONArray()
+            for (i in 0 until pArr.length()) {
+                val o = pArr.optJSONObject(i) ?: continue
+                val nm = o.optString("name").trim()
+                if (nm.isBlank() || playlists.any { it.name.equals(nm, ignoreCase = true) }) continue
+                val uArr = o.optJSONArray("urls") ?: JSONArray()
+                val ids = (0 until uArr.length()).mapNotNull { urlToId[canonicalKey(uArr.optString(it))] }
+                playlists.add(UserPlaylist(makeId("$nm:${System.currentTimeMillis()}:$plAdded"), nm.take(60), ids))
+                plAdded++
+            }
+            val sArr = root.optJSONArray("synced_playlists") ?: JSONArray()
+            for (i in 0 until sArr.length()) {
+                val o = sArr.optJSONObject(i) ?: continue
+                val u = o.optString("url").trim()
+                if (u.isBlank()) continue
+                val sid = makeId(u)
+                if (syncedPlaylists.any { it.id == sid }) continue
+                syncedPlaylists.add(SyncedPlaylist(sid, o.optString("title", u).take(80), u, o.optString("mode", "audio"), o.optString("format", "mp3"), o.optString("quality", "best"), 0L))
+                spAdded++
+            }
+            saveLocked()
+        }
+        return Triple(plAdded, spAdded, missing)
     }
 
     private fun saveScaledThumb(bmp: Bitmap, outFile: File): String? {
@@ -306,14 +694,20 @@ class LibraryRepo(private val context: Context) {
         return ProbedMeta(dur, res, title, artist, thumb)
     }
 
-    private fun exportToPublicDownloads(stagingFile: File, mime: String): Pair<String, String> {
+    private fun exportToPublicDownloads(stagingFile: File, mime: String, subfolder: String? = null): Pair<String, String> {
         val fileName = stagingFile.name
+        val cleanSub = subfolder?.replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1f]"), "_")?.trim()?.trim('.')?.take(80)
+        val relPath = if (!cleanSub.isNullOrBlank()) {
+            Environment.DIRECTORY_DOWNLOADS + "/SaveNook/$cleanSub"
+        } else {
+            Environment.DIRECTORY_DOWNLOADS + "/SaveNook"
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             val cv = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/YTDownloader")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relPath)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -325,8 +719,14 @@ class LibraryRepo(private val context: Context) {
                     }
                     val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
                     resolver.update(inserted, done, null, null)
+                    // Re-read real DISPLAY_NAME in case MediaStore renamed duplicate to "Title (1).mp4"
+                    val realName = runCatching {
+                        resolver.query(inserted, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
+                        }
+                    }.getOrNull() ?: fileName
                     stagingFile.delete()
-                    return inserted.toString() to fileName
+                    return inserted.toString() to realName
                 } catch (_: Exception) {
                     try {
                         resolver.delete(inserted, null, null)
@@ -336,14 +736,13 @@ class LibraryRepo(private val context: Context) {
             }
         }
         // Fallback for API 24..28 or MediaStore error
-        val pubDir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "YTDownloader"
-        )
+        val baseDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SaveNook")
+        val pubDir = if (!cleanSub.isNullOrBlank()) File(baseDir, cleanSub) else baseDir
         val targetDir = if (pubDir.exists() || pubDir.mkdirs()) {
             pubDir
         } else {
-            File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "YTDownloader").apply { mkdirs() }
+            val fallbackBase = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "SaveNook")
+            (if (!cleanSub.isNullOrBlank()) File(fallbackBase, cleanSub) else fallbackBase).apply { mkdirs() }
         }
         var dest = File(targetDir, fileName)
         if (dest.exists()) {
@@ -366,6 +765,9 @@ class LibraryRepo(private val context: Context) {
         hintTitle: String?,
         hintChannel: String?,
         sourceUrl: String?,
+        subfolder: String? = null,
+        platform: String = "",
+        coverOverrideFile: File? = null,
     ): MediaItem? {
         if (!stagingFile.exists() || stagingFile.length() <= 0L) return null
         val extLow = stagingFile.extension.lowercase(Locale.ROOT)
@@ -374,11 +776,20 @@ class LibraryRepo(private val context: Context) {
         val tempId = makeId("${stagingFile.name}_${System.currentTimeMillis()}")
         val probed = probeUriOrFile(stagingFile, null, kind, tempId, sourceUrl)
         val mime = mimeForExt(extLow, kind)
-        val (finalUri, dispName) = exportToPublicDownloads(stagingFile, mime)
+        val (finalUri, dispName) = exportToPublicDownloads(stagingFile, mime, subfolder)
         val finalId = makeId(finalUri)
 
         var finalThumb = probed.thumbPath
-        if (finalThumb != null && tempId != finalId) {
+        if (coverOverrideFile != null && coverOverrideFile.exists()) {
+            runCatching {
+                BitmapFactory.decodeFile(coverOverrideFile.absolutePath)?.let { bmp ->
+                    saveScaledThumb(bmp, File(thumbsDir, "$finalId.jpg"))?.let { finalThumb = it }
+                }
+            }
+            if (probed.thumbPath != null && probed.thumbPath != finalThumb) {
+                runCatching { File(probed.thumbPath).delete() }
+            }
+        } else if (finalThumb != null && tempId != finalId) {
             val oldF = File(finalThumb)
             val newF = File(thumbsDir, "$finalId.jpg")
             if (oldF.exists()) {
@@ -402,7 +813,9 @@ class LibraryRepo(private val context: Context) {
             thumbPath = finalThumb,
             addedAt = System.currentTimeMillis(),
             exists = true,
+            platform = platform,
         )
+        existsCache[finalUri] = true to System.currentTimeMillis()
         synchronized(lock) {
             items.removeAll { it.id == finalId }
             items.add(0, item)
@@ -475,6 +888,7 @@ class LibraryRepo(private val context: Context) {
     }
 
     fun refreshAll(onProgress: (Int) -> Unit): Int {
+        existsCache.clear()
         val uris = synchronized(lock) { treeUris.toList() }
         var totalAdded = 0
         for (u in uris) {
@@ -486,6 +900,44 @@ class LibraryRepo(private val context: Context) {
         return totalAdded
     }
 
+    fun updatePosition(id: String, posMs: Long, durationMs: Long) {
+        if (durationMs < 60_000L) return
+        val newVal = if (posMs < 5_000L || posMs >= (durationMs * 0.95).toLong() || durationMs - posMs <= 10_000L) {
+            0L
+        } else {
+            posMs
+        }
+        synchronized(lock) {
+            val idx = items.indexOfFirst { it.id == id }
+            if (idx < 0) return
+            val cur = items[idx]
+            if (kotlin.math.abs(cur.lastPositionMs - newVal) < 1000L) return
+            items[idx] = cur.copy(lastPositionMs = newVal)
+            saveLocked()
+        }
+    }
+
+    fun cacheStatsBytes(): Long {
+        var total = 0L
+        val dirs = listOf(
+            File(context.cacheDir, "ytdlp-cache"),
+            File(context.cacheDir, "prefetch"),
+            File(context.filesDir, "lyrics"),
+            thumbsDir,
+        )
+        for (d in dirs) {
+            if (!d.exists()) continue
+            d.walkTopDown().filter { it.isFile }.forEach { total += it.length() }
+        }
+        return total
+    }
+
+    fun clearYtDlpCache() {
+        runCatching { File(context.cacheDir, "ytdlp-cache").deleteRecursively() }
+        runCatching { File(context.cacheDir, "prefetch").deleteRecursively() }
+        runCatching { File(context.filesDir, "lyrics").deleteRecursively() }
+    }
+
     fun removeItem(id: String, deleteFromDevice: Boolean) {
         val removed = synchronized(lock) {
             val idx = items.indexOfFirst { it.id == id }
@@ -493,6 +945,7 @@ class LibraryRepo(private val context: Context) {
         } ?: return
 
         removed.thumbPath?.let { runCatching { File(it).delete() } }
+        existsCache.remove(removed.uriString)
         if (deleteFromDevice) {
             runCatching {
                 val uri = Uri.parse(removed.uriString)

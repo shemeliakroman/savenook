@@ -15,6 +15,9 @@ from pathlib import Path
 
 from PIL import Image
 
+import platform as _plat_mod
+import platforms as sn_platforms
+
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v"}
 AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg", ".aac"}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
@@ -298,12 +301,20 @@ class Library:
         self.folders = []
         self.items = []
         self._by_id = {}
+        self.playlists = []
+        self.synced_playlists = []
+        self.history = []
+        self.stats = {"downloads_total": 0, "listen_seconds": 0, "channel_plays": {}}
 
     def load(self):
         with self._lock:
             self.folders = []
             self.items = []
             self._by_id = {}
+            self.playlists = []
+            self.synced_playlists = []
+            self.history = []
+            self.stats = {"downloads_total": 0, "listen_seconds": 0, "channel_plays": {}}
             if not self.db_path.exists():
                 return
             try:
@@ -320,8 +331,28 @@ class Library:
                             self.folders.append(nf)
                 for it in data.get("items") or []:
                     if isinstance(it, dict) and it.get("id") and it.get("path"):
+                        it.setdefault("last_pos", 0.0)
+                        it.setdefault("favorite", False)
+                        it.setdefault("platform", "")
                         self.items.append(it)
                         self._by_id[it["id"]] = it
+                for pl in data.get("playlists") or []:
+                    if isinstance(pl, dict) and pl.get("id") and pl.get("name"):
+                        pl.setdefault("item_ids", [])
+                        self.playlists.append(pl)
+                for sp in data.get("synced_playlists") or []:
+                    if isinstance(sp, dict) and sp.get("id") and sp.get("url"):
+                        self.synced_playlists.append(sp)
+                for h in data.get("history") or []:
+                    if isinstance(h, dict) and h.get("url"):
+                        self.history.append(h)
+                st = data.get("stats")
+                if isinstance(st, dict):
+                    self.stats = {
+                        "downloads_total": int(st.get("downloads_total") or 0),
+                        "listen_seconds": int(st.get("listen_seconds") or 0),
+                        "channel_plays": dict(st.get("channel_plays") or {}),
+                    }
             except Exception:
                 pass
 
@@ -333,9 +364,13 @@ class Library:
         try:
             self.app_dir.mkdir(parents=True, exist_ok=True)
             payload = {
-                "version": 1,
+                "version": 2,
                 "folders": list(self.folders),
                 "items": list(self.items),
+                "playlists": list(self.playlists),
+                "synced_playlists": list(self.synced_playlists),
+                "history": list(self.history[:200]),
+                "stats": dict(self.stats),
             }
             tmp = self.db_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
@@ -428,12 +463,16 @@ class Library:
             "url": url,
             "thumb": None,
             "added_at": time.time(),
+            "favorite": False,
+            "platform": info.get("platform") or (sn_platforms.detect_platform(url)["id"] if url else ""),
         }
 
         with self._lock:
             existing = self._by_id.get(iid)
-            if existing and existing.get("thumb"):
-                item["thumb"] = existing["thumb"]
+            if existing:
+                if existing.get("thumb"):
+                    item["thumb"] = existing["thumb"]
+                item["favorite"] = bool(existing.get("favorite", False))
             stored = self._upsert_locked(item)
             self._save_locked()
 
@@ -614,14 +653,22 @@ class Library:
             it = self._by_id.get(item_id)
             return dict(it) if it else None
 
-    def list_items(self, kind="all", query="", sort="newest"):
+    def list_items(self, kind="all", query="", sort="newest", playlist_id=None):
         q = (query or "").strip().lower()
         with self._lock:
+            pl_set = None
+            if playlist_id:
+                pl = next((p for p in self.playlists if p.get("id") == playlist_id), None)
+                pl_set = set(pl.get("item_ids") or []) if pl else set()
             snapshot = [dict(it) for it in self.items]
 
         out = []
         for it in snapshot:
+            if pl_set is not None and it.get("id") not in pl_set:
+                continue
             if kind in ("video", "audio") and it.get("kind") != kind:
+                continue
+            if kind == "favorites" and not it.get("favorite"):
                 continue
             if q:
                 hay = f"{it.get('title', '')} {it.get('channel', '')} {it.get('ext', '')} {os.path.basename(it.get('path', ''))}".lower()
@@ -640,9 +687,431 @@ class Library:
             out.sort(key=lambda x: x.get("added_at") or 0, reverse=True)
         return out
 
+    # ------------------------------------------------------------ favorites & playlists
+    def toggle_favorite(self, item_id):
+        with self._lock:
+            it = self._by_id.get(item_id)
+            if not it:
+                return False
+            it["favorite"] = not bool(it.get("favorite", False))
+            val = it["favorite"]
+            self._save_locked()
+            return val
+
+    def list_playlists(self):
+        with self._lock:
+            return [dict(p, item_ids=list(p.get("item_ids") or [])) for p in self.playlists]
+
+    def create_playlist(self, name):
+        clean = str(name or "").strip()[:60]
+        if not clean:
+            return None
+        pid = hashlib.sha1(f"{clean}:{time.time()}".encode("utf-8")).hexdigest()[:10]
+        pl = {"id": pid, "name": clean, "item_ids": []}
+        with self._lock:
+            self.playlists.append(pl)
+            self._save_locked()
+        return dict(pl)
+
+    def delete_playlist(self, pl_id):
+        with self._lock:
+            before = len(self.playlists)
+            self.playlists = [p for p in self.playlists if p.get("id") != pl_id]
+            if len(self.playlists) != before:
+                self._save_locked()
+                return True
+        return False
+
+    def add_to_playlist(self, pl_id, item_id):
+        with self._lock:
+            pl = next((p for p in self.playlists if p.get("id") == pl_id), None)
+            if not pl or item_id not in self._by_id:
+                return False
+            ids = pl.setdefault("item_ids", [])
+            if item_id not in ids:
+                ids.append(item_id)
+                self._save_locked()
+            return True
+
+    def remove_from_playlist(self, pl_id, item_id):
+        with self._lock:
+            pl = next((p for p in self.playlists if p.get("id") == pl_id), None)
+            if not pl:
+                return False
+            ids = pl.setdefault("item_ids", [])
+            if item_id in ids:
+                ids.remove(item_id)
+                self._save_locked()
+                return True
+        return False
+
+    # ------------------------------------------------------------ synced playlists & archive
+    def list_synced_playlists(self):
+        with self._lock:
+            return [dict(sp) for sp in self.synced_playlists]
+
+    def add_synced_playlist(self, title, url, folder, mode="audio", fmt="MP3", quality="best"):
+        u = str(url or "").strip()
+        if not u:
+            return None
+        sp_id = hashlib.sha1(u.encode("utf-8")).hexdigest()[:10]
+        with self._lock:
+            ex = next((x for x in self.synced_playlists if x.get("id") == sp_id), None)
+            if ex:
+                ex.update(title=title or ex.get("title") or u, folder=folder, mode=mode, format=fmt, quality=quality)
+                self._save_locked()
+                return dict(ex)
+            sp = {
+                "id": sp_id,
+                "title": (title or u)[:80],
+                "url": u,
+                "folder": folder,
+                "mode": mode,
+                "format": fmt,
+                "quality": str(quality),
+                "last_sync": 0,
+            }
+            self.synced_playlists.append(sp)
+            self._save_locked()
+            return dict(sp)
+
+    def remove_synced_playlist(self, sp_id):
+        with self._lock:
+            before = len(self.synced_playlists)
+            self.synced_playlists = [x for x in self.synced_playlists if x.get("id") != sp_id]
+            if len(self.synced_playlists) != before:
+                self._save_locked()
+                return True
+        return False
+
+    def mark_synced(self, sp_id):
+        with self._lock:
+            sp = next((x for x in self.synced_playlists if x.get("id") == sp_id), None)
+            if sp:
+                sp["last_sync"] = time.time()
+                self._save_locked()
+
+    def archive_path(self, sp_id):
+        d = self.app_dir / "archives"
+        d.mkdir(parents=True, exist_ok=True)
+        return d / f"{sp_id}.txt"
+
+    # ------------------------------------------------------------ history, duplicate guard & stats
+    @staticmethod
+    def _canonical_media_key(url):
+        u = str(url or "").strip()
+        if not u:
+            return ""
+        yt = extract_yt_id(u)
+        if yt:
+            return f"yt:{yt}"
+        m = re.search(r"open\.spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist)/([A-Za-z0-9]+)", u, re.I)
+        if m:
+            return f"sp:{m.group(1).lower()}:{m.group(2)}"
+        m = re.search(r"deezer\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?(track|album|playlist)/(\d+)", u, re.I)
+        if m:
+            return f"dz:{m.group(1).lower()}:{m.group(2)}"
+        return re.sub(r"[?#].*$", "", u).rstrip("/").lower()
+
+    def find_duplicate(self, url):
+        key = self._canonical_media_key(url)
+        if not key:
+            return None
+        with self._lock:
+            for it in self.items:
+                if not os.path.exists(it.get("path", "")):
+                    continue
+                if it.get("url") and self._canonical_media_key(it["url"]) == key:
+                    return dict(it)
+                if key.startswith("yt:") and extract_yt_id(it.get("path", "")) == key[3:]:
+                    return dict(it)
+        return None
+
+    def record_history(self, url, title, platform="", mode="video", fmt="MP4"):
+        u = str(url or "").strip()
+        if not u:
+            return
+        entry = {
+            "url": u,
+            "title": (title or u)[:120],
+            "platform": platform or sn_platforms.detect_platform(u)["id"],
+            "ts": time.time(),
+            "mode": mode,
+            "format": fmt,
+        }
+        with self._lock:
+            self.history.insert(0, entry)
+            del self.history[200:]
+            self._save_locked()
+
+    def list_history(self):
+        with self._lock:
+            return [dict(h) for h in self.history]
+
+    def clear_history(self):
+        with self._lock:
+            self.history.clear()
+            self._save_locked()
+
+    def record_download_stat(self, count=1):
+        with self._lock:
+            self.stats["downloads_total"] = int(self.stats.get("downloads_total") or 0) + max(0, int(count))
+            self._save_locked()
+
+    def record_play_stats(self, channel, seconds):
+        sec = int(max(0, round(float(seconds or 0))))
+        if sec <= 0:
+            return
+        with self._lock:
+            self.stats["listen_seconds"] = int(self.stats.get("listen_seconds") or 0) + sec
+            ch = (channel or "").strip()
+            if ch:
+                cp = self.stats.setdefault("channel_plays", {})
+                cp[ch] = int(cp.get(ch) or 0) + sec
+            self._save_locked()
+
+    def get_stats(self):
+        with self._lock:
+            cp = self.stats.get("channel_plays") or {}
+            top = sorted(cp.items(), key=lambda kv: kv[1], reverse=True)[:5]
+            return {
+                "downloads_total": max(int(self.stats.get("downloads_total") or 0), len(self.items)),
+                "listen_seconds": int(self.stats.get("listen_seconds") or 0),
+                "top_artists": top,
+            }
+
+    def storage_breakdown(self):
+        v_bytes = v_count = a_bytes = a_count = 0
+        largest = []
+        with self._lock:
+            snap = list(self.items)
+        for it in snap:
+            p = it.get("path", "")
+            if not p or not os.path.exists(p):
+                continue
+            try:
+                sz = os.path.getsize(p)
+            except OSError:
+                sz = int(it.get("size") or 0)
+            if it.get("kind") == "audio":
+                a_bytes += sz
+                a_count += 1
+            else:
+                v_bytes += sz
+                v_count += 1
+            largest.append({"id": it["id"], "title": it.get("title") or os.path.basename(p), "size": sz, "kind": it.get("kind", "video")})
+        largest.sort(key=lambda x: x["size"], reverse=True)
+        return {
+            "video_bytes": v_bytes,
+            "video_count": v_count,
+            "audio_bytes": a_bytes,
+            "audio_count": a_count,
+            "cache_bytes": self.cache_size_bytes(),
+            "largest": largest[:8],
+        }
+
+    # ------------------------------------------------------------ tag & cover editor
+    def edit_item_tags(self, item_id, title, channel, cover_path=None, ffmpeg=None):
+        with self._lock:
+            it = self._by_id.get(item_id)
+            if not it:
+                return False
+            path = it["path"]
+            kind = it.get("kind", "video")
+            it["title"] = (title or "").strip() or it["title"]
+            it["channel"] = (channel or "").strip()
+            new_title = it["title"]
+            new_channel = it["channel"]
+            self._save_locked()
+
+        cover_bytes = None
+        if cover_path and os.path.exists(cover_path):
+            try:
+                cover_bytes = Path(cover_path).read_bytes()
+                out_jpg = self.thumbs_dir / f"{item_id}.jpg"
+                if _save_cropped_thumb(cover_bytes, out_jpg):
+                    with self._lock:
+                        if item_id in self._by_id:
+                            self._by_id[item_id]["thumb"] = out_jpg.name
+                            self._save_locked()
+            except Exception:
+                cover_bytes = None
+
+        if ffmpeg and path and os.path.exists(path):
+            ext = Path(path).suffix.lower()
+            if ext in (".mp3", ".m4a", ".flac", ".mp4", ".mkv", ".opus", ".ogg"):
+                out_tmp = path + ".tagtmp" + ext
+                cov_tmp = None
+                try:
+                    cmd = [ffmpeg, "-y", "-v", "error", "-i", path]
+                    can_cov = bool(cover_bytes) and kind == "audio" and ext in (".mp3", ".m4a", ".flac")
+                    if can_cov:
+                        import tempfile
+                        fd, cov_tmp = tempfile.mkstemp(suffix=".jpg", prefix="sn_ed_")
+                        with os.fdopen(fd, "wb") as f:
+                            f.write(cover_bytes)
+                        cmd += ["-i", cov_tmp, "-map", "0:a", "-map", "1:v", "-c:a", "copy", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"]
+                        if ext == ".mp3":
+                            cmd += ["-id3v2_version", "3"]
+                    else:
+                        cmd += ["-c", "copy"]
+                    cmd += ["-metadata", f"title={new_title}", "-metadata", f"artist={new_channel}", out_tmp]
+                    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, creationflags=NO_WINDOW)
+                    if r.returncode == 0 and os.path.exists(out_tmp) and os.path.getsize(out_tmp) > 0:
+                        os.replace(out_tmp, path)
+                        with self._lock:
+                            if item_id in self._by_id:
+                                self._by_id[item_id]["size"] = os.path.getsize(path)
+                                self._save_locked()
+                except Exception:
+                    pass
+                finally:
+                    for fp in (cov_tmp, out_tmp):
+                        if fp and os.path.exists(fp):
+                            try:
+                                os.remove(fp)
+                            except OSError:
+                                pass
+        return True
+
+    # ------------------------------------------------------------ lightweight backup
+    def export_backup(self, out_path):
+        with self._lock:
+            payload = {
+                "app": "SaveNook",
+                "version": 3,
+                "exported_at": time.time(),
+                "items": [
+                    {
+                        "title": it.get("title", ""),
+                        "channel": it.get("channel", ""),
+                        "kind": it.get("kind", "video"),
+                        "url": it.get("url") or "",
+                        "favorite": bool(it.get("favorite", False)),
+                    }
+                    for it in self.items
+                    if it.get("url")
+                ],
+                "playlists": [
+                    {
+                        "name": pl.get("name", ""),
+                        "urls": [
+                            self._by_id[iid]["url"]
+                            for iid in (pl.get("item_ids") or [])
+                            if iid in self._by_id and self._by_id[iid].get("url")
+                        ],
+                    }
+                    for pl in self.playlists
+                ],
+                "synced_playlists": list(self.synced_playlists),
+                "history": list(self.history[:100]),
+            }
+        Path(out_path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
+        return len(payload["items"])
+
+    def import_backup(self, in_path):
+        data = json.loads(Path(in_path).read_text("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid backup file")
+        existing_keys = set()
+        with self._lock:
+            for it in self.items:
+                if it.get("url"):
+                    existing_keys.add(self._canonical_media_key(it["url"]))
+        missing_urls = []
+        for entry in data.get("items") or []:
+            u = (entry.get("url") or "").strip()
+            if u and self._canonical_media_key(u) not in existing_keys:
+                missing_urls.append(u)
+
+        pl_added = 0
+        sp_added = 0
+        with self._lock:
+            url_to_id = {self._canonical_media_key(it["url"]): it["id"] for it in self.items if it.get("url")}
+            have_pl_names = {p.get("name", "").lower() for p in self.playlists}
+            for pl in data.get("playlists") or []:
+                nm = (pl.get("name") or "").strip()
+                if not nm or nm.lower() in have_pl_names:
+                    continue
+                ids = [url_to_id[self._canonical_media_key(u)] for u in (pl.get("urls") or []) if self._canonical_media_key(u) in url_to_id]
+                pid = hashlib.sha1(f"{nm}:{time.time()}:{pl_added}".encode("utf-8")).hexdigest()[:10]
+                self.playlists.append({"id": pid, "name": nm[:60], "item_ids": ids})
+                have_pl_names.add(nm.lower())
+                pl_added += 1
+            have_sp_ids = {s.get("id") for s in self.synced_playlists}
+            for sp in data.get("synced_playlists") or []:
+                u = (sp.get("url") or "").strip()
+                if not u:
+                    continue
+                sp_id = hashlib.sha1(u.encode("utf-8")).hexdigest()[:10]
+                if sp_id in have_sp_ids:
+                    continue
+                self.synced_playlists.append({
+                    "id": sp_id,
+                    "title": (sp.get("title") or u)[:80],
+                    "url": u,
+                    "folder": sp.get("folder") or str(Path.home() / "Downloads"),
+                    "mode": sp.get("mode") or "audio",
+                    "format": sp.get("format") or "MP3",
+                    "quality": str(sp.get("quality") or "best"),
+                    "last_sync": 0,
+                })
+                have_sp_ids.add(sp_id)
+                sp_added += 1
+            self._save_locked()
+        return {"missing_urls": missing_urls, "playlists_added": pl_added, "synced_added": sp_added}
+
     def count(self):
         with self._lock:
             return len(self.items)
+
+    def set_position(self, item_id, pos_sec, duration=None, save_now=True):
+        """Persist playback resume point for items >= 60s; reset near start or end."""
+        with self._lock:
+            it = self._by_id.get(item_id)
+            if not it:
+                return False
+            dur = float(duration if duration else (it.get("duration") or 0))
+            pos = max(0.0, float(pos_sec or 0.0))
+            if dur < 60.0 or pos < 5.0 or pos >= dur * 0.95 or (dur - pos) <= 10.0:
+                new_val = 0.0
+            else:
+                new_val = round(pos, 1)
+            if abs(float(it.get("last_pos") or 0.0) - new_val) < 0.5:
+                return False
+            it["last_pos"] = new_val
+            if save_now:
+                self._save_locked()
+            return True
+
+    def cache_size_bytes(self):
+        total = 0
+        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics"):
+            if d.exists():
+                for p in d.rglob("*"):
+                    if p.is_file():
+                        try:
+                            total += p.stat().st_size
+                        except OSError:
+                            pass
+        return total
+
+    def clear_cache(self):
+        removed = 0
+        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics"):
+            if d.exists():
+                for p in d.rglob("*"):
+                    if p.is_file():
+                        try:
+                            removed += p.stat().st_size
+                            p.unlink()
+                        except OSError:
+                            pass
+        with self._lock:
+            for it in self.items:
+                it["thumb"] = None
+            self._save_locked()
+        return removed
 
     def thumb_path(self, item):
         if not item:

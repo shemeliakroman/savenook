@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SaveNook — Video &amp; Music Downloader for Windows &amp; Android</title>
+  <meta name="description" content="Download video &amp; audio from YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok &amp; 1000+ sites with built-in player, themes, QR Wi-Fi transfer and lyrics.">
+  <link rel="icon" href="https://raw.githubusercontent.com/shemeliakroman/savenook/main/icon.png">
+  <style>
+    :root {
+      --bg:#0e0e12; --card:#18181f; --card2:#23232d; --border:#2b2b38;
+      --text:#f3f3f8; --muted:#9a9aab; --accent:#e5383b; --accent-h:#ff4d50;
+      --green:#3ddc84; --blue:#38bdf8; --kofi:#ff5e5b;
+    }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body {
+      background:radial-gradient(circle at 20% 0%, #2a1216 0%, var(--bg) 42%), var(--bg);
+      color:var(--text); font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+      line-height:1.55; min-height:100vh;
+    }
+    .wrap { max-width:1080px; margin:0 auto; padding:24px 20px 64px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:8px 0 36px; flex-wrap:wrap; }
+    .brand { display:flex; align-items:center; gap:12px; font-weight:800; font-size:21px; }
+    .brand img { width:44px; height:44px; border-radius:12px; }
+    .nav-actions { display:flex; align-items:center; gap:10px; }
+    .pill-btn {
+      background:var(--card); color:var(--text); border:1px solid var(--border);
+      padding:8px 14px; border-radius:10px; text-decoration:none; font-size:13px; font-weight:600; cursor:pointer;
+    }
+    .pill-btn:hover { background:var(--card2); }
+    .pill-btn.kofi { background:var(--kofi); border-color:var(--kofi); color:#fff; }
+    .hero { text-align:center; padding:16px 0 38px; }
+    .badge {
+      display:inline-block; background:rgba(229,56,59,.16); color:#ff8082; border:1px solid rgba(229,56,59,.35);
+      padding:5px 12px; border-radius:999px; font-size:12px; font-weight:700; margin-bottom:16px;
+    }
+    h1 { font-size:clamp(30px, 5vw, 52px); line-height:1.12; font-weight:800; margin-bottom:14px; }
+    .lead { max-width:680px; margin:0 auto 28px; color:var(--muted); font-size:clamp(15px, 2vw, 18px); }
+    .dl-grid { display:flex; gap:12px; justify-content:center; flex-wrap:wrap; }
+    .btn {
+      display:inline-flex; align-items:center; gap:9px; padding:13px 22px; border-radius:13px;
+      text-decoration:none; font-weight:700; font-size:15px; transition:transform .12s, opacity .15s;
+    }
+    .btn:hover { transform:translateY(-1px); opacity:.95; }
+    .btn.win { background:var(--blue); color:#04131d; }
+    .btn.arm64 { background:var(--green); color:#041d10; }
+    .btn.univ { background:var(--card2); color:var(--text); border:1px solid var(--border); }
+    .shots {
+      display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:18px;
+      margin:44px 0;
+    }
+    .shots img { width:100%; border-radius:16px; border:1px solid var(--border); box-shadow:0 20px 50px rgba(0,0,0,.45); }
+    .section-title { font-size:24px; font-weight:800; text-align:center; margin:48px 0 22px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; }
+    .card {
+      background:var(--card); border:1px solid var(--border); border-radius:16px; padding:18px;
+    }
+    .card h3 { font-size:16px; margin-bottom:6px; }
+    .card p { font-size:13.5px; color:var(--muted); }
+    .platforms { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:18px; }
+    .chip { background:var(--card); border:1px solid var(--border); padding:6px 12px; border-radius:999px; font-size:12.5px; color:#d8d8e6; }
+    footer {
+      text-align:center; color:var(--muted); font-size:13px; margin-top:56px;
+      padding-top:24px; border-top:1px solid var(--border);
+    }
+    footer a { color:var(--text); text-decoration:none; }
+    footer a:hover { text-decoration:underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <img src="https://raw.githubusercontent.com/shemeliakroman/savenook/main/icon.png" alt="SaveNook">
+        <span>SaveNook</span>
+      </div>
+      <div class="nav-actions">
+        <button class="pill-btn" id="langBtn" onclick="toggleLang()">🇺🇦 UA</button>
+        <a class="pill-btn" href="https://github.com/shemeliakroman/savenook">GitHub</a>
+        <a class="pill-btn kofi" href="https://ko-fi.com/romashka12">☕ Ko-fi</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="badge" data-en="v3.0.0 · Open Source · Windows & Android" data-uk="v3.0.0 · Відкритий код · Windows і Android">v3.0.0 · Open Source · Windows &amp; Android</div>
+      <h1 data-en="All your video & music in one cozy nook." data-uk="Усе твоє відео та музика в одному місці.">All your video &amp; music in one cozy nook.</h1>
+      <p class="lead" data-en="Download from YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok, Instagram & 1000+ platforms — then watch and listen in a fast, ad-free library with background playback, PiP, lyrics, EQ, Crossfade and QR Wi-Fi transfer." data-uk="Завантажуй із YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok, Instagram та 1000+ сервісів — і дивись чи слухай у швидкій бібліотеці без реклами: фоновий плеєр, PiP, тексти пісень, еквалайзер, Crossfade і QR-передача по Wi-Fi.">Download from YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok, Instagram &amp; 1000+ platforms — then watch and listen in a fast, ad-free library with background playback, PiP, lyrics, EQ, Crossfade and QR Wi-Fi transfer.</p>
+      <div class="dl-grid">
+        <a class="btn win" href="https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.exe" data-en="⬇ Windows (.exe)" data-uk="⬇ Windows (.exe)">⬇ Windows (.exe)</a>
+        <a class="btn arm64" href="https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook-arm64.apk" data-en="⬇ Android ARM64 (Recommended)" data-uk="⬇ Android ARM64 (Рекомендовано)">⬇ Android ARM64 (Recommended)</a>
+        <a class="btn univ" href="https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.apk" data-en="⬇ Android Universal (.apk)" data-uk="⬇ Android Універсальний (.apk)">⬇ Android Universal (.apk)</a>
+      </div>
+      <div class="platforms">
+        <span class="chip">YouTube 4K/8K</span>
+        <span class="chip">Spotify</span>
+        <span class="chip">Apple Music</span>
+        <span class="chip">Deezer</span>
+        <span class="chip">SoundCloud</span>
+        <span class="chip">TikTok</span>
+        <span class="chip">Instagram</span>
+        <span class="chip">Twitch</span>
+        <span class="chip">X / Reddit</span>
+        <span class="chip">1000+ more</span>
+      </div>
+    </section>
+
+    <div class="shots">
+      <img src="screenshot.png" alt="SaveNook Download screen">
+      <img src="library.png" alt="SaveNook Library screen">
+    </div>
+
+    <h2 class="section-title" data-en="Why SaveNook v3.0.0?" data-uk="Чому саме SaveNook v3.0.0?">Why SaveNook v3.0.0?</h2>
+    <div class="grid">
+      <div class="card">
+        <h3 data-en="📲 True Background Downloads" data-uk="📲 Фонове скачування на Android">📲 True Background Downloads</h3>
+        <p data-en="Foreground service keeps downloads running with your screen off, live speed & ETA notification, Wi-Fi-only guard, queue & retry." data-uk="Foreground-сервіс качає навіть із вимкненим екраном: живе сповіщення зі швидкістю й ETA, режим тільки Wi-Fi та черга.">Foreground service keeps downloads running with your screen off, live speed &amp; ETA notification, Wi-Fi-only guard, queue &amp; retry.</p>
+      </div>
+      <div class="card">
+        <h3 data-en="🎧 Built-in Player, Lyrics & EQ" data-uk="🎧 Плеєр, тексти пісень та EQ">🎧 Built-in Player, Lyrics &amp; EQ</h3>
+        <p data-en="MediaSessionService background audio, PiP, touch gestures, synced LRCLIB lyrics offline, 5-band Equalizer + Bass Boost, Sleep timer, Shuffle/Repeat & optional Crossfade." data-uk="Фонове аудіо (MediaSessionService), PiP, жести, офлайн-тексти LRCLIB, 5-смуговий еквалайзер + Bass Boost, таймер сну та опційний Crossfade.">MediaSessionService background audio, PiP, touch gestures, synced LRCLIB lyrics offline, 5-band Equalizer + Bass Boost, Sleep timer, Shuffle/Repeat &amp; optional Crossfade.</p>
+      </div>
+      <div class="card">
+        <h3 data-en="🎨 7 Themes & 7 App Icons" data-uk="🎨 7 тем і 7 іконок додатку">🎨 7 Themes &amp; 7 App Icons</h3>
+        <p data-en="Classic Dark, AMOLED, Light, Ocean, Emerald, Violet, Sunset + Material You on Android 12+. Switch launcher icons directly in Settings." data-uk="Classic Dark, AMOLED, Light, Ocean, Emerald, Violet, Sunset + Material You на Android 12+. Зміна іконки прямо в Налаштуваннях.">Classic Dark, AMOLED, Light, Ocean, Emerald, Violet, Sunset + Material You on Android 12+. Switch launcher icons directly in Settings.</p>
+      </div>
+      <div class="card">
+        <h3 data-en="📡 QR Wi-Fi Transfer" data-uk="📡 QR-передача по Wi-Fi">📡 QR Wi-Fi Transfer</h3>
+        <p data-en="Move videos & full playlists between PC and phone over local Wi-Fi — no cables, no clouds, zero quality loss." data-uk="Перекидай відео й плейлисти між ПК і телефоном по локальному Wi-Fi — без кабелів, хмар і стиснення.">Move videos &amp; full playlists between PC and phone over local Wi-Fi — no cables, no clouds, zero quality loss.</p>
+      </div>
+      <div class="card">
+        <h3 data-en="↻ Playlist Sync & Smart Library" data-uk="↻ Синхронізація та бібліотека">↻ Playlist Sync &amp; Smart Library</h3>
+        <p data-en="Custom playlists, Favorites, Tag & Cover Editor, duplicate guard, download archive sync, storage analyzer & lightweight JSON backup." data-uk="Власні плейлисти, Улюблене, редактор тегів і обкладинок, захист від дублікатів, синхронізація плейлистів і легкий бекап JSON.">Custom playlists, Favorites, Tag &amp; Cover Editor, duplicate guard, download archive sync, storage analyzer &amp; lightweight JSON backup.</p>
+      </div>
+      <div class="card">
+        <h3 data-en="🌍 6 Languages & Auto-detect" data-uk="🌍 6 мов з автовизначенням">🌍 6 Languages &amp; Auto-detect</h3>
+        <p data-en="English, Українська, Polski, Deutsch, Español, Français. Clean, minimal main screen with all power tools neatly tucked in Settings." data-uk="English, Українська, Polski, Deutsch, Español, Français. Чистий основний екран — усі просунуті опції акуратно в Налаштуваннях.">English, Українська, Polski, Deutsch, Español, Français. Clean, minimal main screen with all power tools neatly tucked in Settings.</p>
+      </div>
+    </div>
+
+    <footer>
+      <p>Made by <a href="https://github.com/shemeliakroman">Shemeliak Roman</a> · <a href="https://github.com/shemeliakroman/savenook/releases">Releases</a> · <a href="https://ko-fi.com/romashka12">Support on Ko-fi ☕</a></p>
+      <p style="margin-top:6px">Desktop: MIT License · Android: GPL-3.0 (bundles yt-dlp, FFmpeg, youtubedl-android)</p>
+    </footer>
+  </div>
+  <script>
+    let lang = (navigator.language || '').toLowerCase().startsWith('uk') ? 'uk' : 'en';
+    function applyLang() {
+      document.querySelectorAll('[data-en]').forEach(el => {
+        el.textContent = lang === 'uk' ? el.dataset.uk : el.dataset.en;
+      });
+      document.getElementById('langBtn').textContent = lang === 'uk' ? '🇬🇧 EN' : '🇺🇦 UA';
+      document.documentElement.lang = lang;
+    }
+    function toggleLang() { lang = lang === 'uk' ? 'en' : 'uk'; applyLang(); }
+    applyLang();
+  </script>
+</body>
+</html>
