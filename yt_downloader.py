@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.2.2"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -587,6 +587,7 @@ class App(ctk.CTk):
         self._lib_cards = {}
         self._lib_play_btns = {}
         self.cur_audio_id = None
+        self._restored_audio_pos = 0.0
         self.audio_seeking = False
         self._ab_cover_img = None
         self._last_audio_tick = 0.0
@@ -599,6 +600,7 @@ class App(ctk.CTk):
         self._build()
         self._apply_mode(save=False)
         self._refresh_tools()
+        self._restore_last_audio()
         self._switch_tab(self.active_tab)
         self._render_queue_card()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -1864,6 +1866,9 @@ class App(ctk.CTk):
                     start_pos = lp
             if self.audio_engine.play(it["path"], it.get("duration"), start_sec=start_pos):
                 self.cur_audio_id = item_id
+                self._restored_audio_pos = 0.0
+                self.s["last_audio_id"] = item_id
+                self.s["last_audio_pos"] = float(start_pos)
                 self._update_audio_bar_info(it)
                 self.ab_cur.configure(text=fmt_time(start_pos))
                 dur = float(it.get("duration") or 0.0)
@@ -1880,12 +1885,39 @@ class App(ctk.CTk):
         self._update_active_card_styles()
         self.media_server.open_item(item_id, queue_items)
 
+    def _restore_last_audio(self):
+        if self._autotest or not self.audio_engine.available():
+            return
+        lid = self.s.get("last_audio_id")
+        if not lid:
+            return
+        it = self.library.get(lid)
+        if not it or it.get("kind") != "audio" or not os.path.exists(it.get("path") or ""):
+            return
+        dur = float(it.get("duration") or 0.0)
+        pos = float(self.s.get("last_audio_pos") or 0.0)
+        if pos < 0 or (dur > 5.0 and pos >= dur - 2.0):
+            pos = 0.0
+        self.cur_audio_id = lid
+        self._restored_audio_pos = pos
+        self._update_audio_bar_info(it)
+        self.ab_play_btn.configure(image=self._ico_play)
+        self.ab_cur.configure(text=fmt_time(pos))
+        self.ab_dur.configure(text=fmt_time(dur))
+        self.ab_seek.set((pos / dur) * 1000.0 if dur > 0 else 0)
+        self.audio_bar.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 6))
+
     def _save_audio_pos(self):
-        if self.cur_audio_id and self.s.get("resume_pos", True):
+        if not self.cur_audio_id:
+            return
+        pos = float(self.audio_engine.get_position()) if self.audio_engine.is_playing() else float(self._restored_audio_pos)
+        self.s["last_audio_id"] = self.cur_audio_id
+        self.s["last_audio_pos"] = pos
+        if self.s.get("resume_pos", True):
             try:
                 self.library.set_position(
                     self.cur_audio_id,
-                    self.audio_engine.get_position(),
+                    pos,
                     self.audio_engine.duration,
                 )
             except Exception:
@@ -1906,14 +1938,18 @@ class App(ctk.CTk):
             it = self.library.get(self.cur_audio_id)
             if it and os.path.exists(it["path"]):
                 self.media_server.pause_external()
-                self.audio_engine.play(it["path"], it.get("duration"))
+                start_s = float(self._restored_audio_pos or 0.0)
+                self._restored_audio_pos = 0.0
+                self.audio_engine.play(it["path"], it.get("duration"), start_sec=start_s)
                 self.ab_play_btn.configure(image=self._ico_pause)
                 self._update_active_card_styles()
 
     def _stop_inline_audio(self):
-        self._save_audio_pos()
         self.audio_engine.stop()
         self.cur_audio_id = None
+        self._restored_audio_pos = 0.0
+        self.s["last_audio_id"] = ""
+        self.s["last_audio_pos"] = 0.0
         self.audio_bar.grid_remove()
         self._update_active_card_styles()
 
@@ -2831,6 +2867,7 @@ class App(ctk.CTk):
             os.startfile(self.last_folder)
 
     def _on_close(self, force_exit=False):
+        self._save_audio_pos()
         if not self._autotest:
             self._save()
         if not force_exit and self.s.get("tray_minimize", False) and self._tray is not None:
@@ -2839,6 +2876,8 @@ class App(ctk.CTk):
         if self.busy and not force_exit and not messagebox.askyesno(APP_NAME, t("close_confirm")):
             return
         self._save_audio_pos()
+        if not self._autotest:
+            save_settings(self.s)
         self.cancel_flag.set()
         self.lib_scan_cancel.set()
         if self._tray:
@@ -4135,13 +4174,17 @@ class App(ctk.CTk):
         now = time.monotonic()
         if self.cur_audio_id and now - self._last_audio_tick >= 0.25:
             self._last_audio_tick = now
-            pos = self.audio_engine.get_position()
-            dur = self.audio_engine.duration or 0
-            if not self.audio_seeking:
-                self.ab_cur.configure(text=fmt_time(pos))
-                if dur > 0:
-                    self.ab_dur.configure(text=fmt_time(dur))
-                    self.ab_seek.set(min(1000, (pos / dur) * 1000.0))
+            if self.audio_engine.is_playing():
+                pos = self.audio_engine.get_position()
+                dur = self.audio_engine.duration or 0
+                if not self.audio_seeking:
+                    self.ab_cur.configure(text=fmt_time(pos))
+                    if dur > 0:
+                        self.ab_dur.configure(text=fmt_time(dur))
+                        self.ab_seek.set(min(1000, (pos / dur) * 1000.0))
+            else:
+                pos = self._restored_audio_pos
+                dur = 0
             if self.sleep_end_ts and time.time() >= self.sleep_end_ts:
                 self.sleep_end_ts = 0.0
                 self.ab_sleep_btn.configure(fg_color=CARD2, text_color=TEXT)

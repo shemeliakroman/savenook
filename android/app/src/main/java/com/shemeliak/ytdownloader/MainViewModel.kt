@@ -222,6 +222,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var appUpdateJob: Job? = null
     private var autoModeUrl: String? = null
     private var lastSavedPosMs = 0L
+    private var lastPersistedTrackPosMs = -1L
+    private var pendingRestoredAudio = false
     private var listenAccumMs = 0L
     private var crossfadeTriggeredFor: String? = null
     private val wifiServer = WifiTransferServer(app, libraryRepo) {
@@ -270,7 +272,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             val matched = s.playerQueue.firstOrNull { it.id == newId } ?: libraryRepo.get(newId) ?: return
             if (matched.id != s.currentPlayerItem?.id) {
                 lastSavedPosMs = 0L
+                lastPersistedTrackPosMs = 0L
+                pendingRestoredAudio = false
                 crossfadeTriggeredFor = null
+                persistLastTrack(matched, 0L)
                 val dur = p.duration.takeIf { it > 0L } ?: (matched.durationSec * 1000L)
                 _ui.update {
                     it.copy(
@@ -298,6 +303,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(durationMs = dur) }
             if (playbackState == Player.STATE_ENDED) {
                 cur?.let { item ->
+                    persistLastTrack(item, 0L)
                     if (canResumeItem(item)) {
                         viewModelScope.launch(Dispatchers.IO) {
                             libraryRepo.updatePosition(item.id, 0L, dur)
@@ -372,6 +378,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
                     _ui.update { it.copy(positionMs = pos, durationMs = dur) }
+                    if (cur.kind == "audio" && kotlin.math.abs(pos - lastPersistedTrackPosMs) >= 2_000L) {
+                        lastPersistedTrackPosMs = pos
+                        persistLastTrack(cur, pos)
+                    }
                     if (_ui.value.resumeEnabled && canResumeItem(cur) && dur >= 60_000L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
                         lastSavedPosMs = pos
                         viewModelScope.launch(Dispatchers.IO) { libraryRepo.updatePosition(cur.id, pos, dur) }
@@ -444,14 +454,49 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         viewModelScope.launch(Dispatchers.IO) {
                             val item = libraryRepo.get(activeId) ?: return@launch
                             val q = buildQueueFor(item)
+                            val curPos = ctrl.currentPosition.coerceAtLeast(0L)
+                            val curDur = ctrl.duration.takeIf { d -> d > 0L } ?: (item.durationSec * 1000L)
                             _ui.update {
                                 it.copy(
                                     currentPlayerItem = item,
                                     isPlaying = ctrl.isPlaying,
-                                    positionMs = ctrl.currentPosition.coerceAtLeast(0L),
-                                    durationMs = ctrl.duration.takeIf { d -> d > 0L } ?: (item.durationSec * 1000L),
+                                    positionMs = curPos,
+                                    durationMs = curDur,
                                     playerQueue = q,
                                 )
+                            }
+                        }
+                    } else if (activeId == null && _ui.value.currentPlayerItem == null) {
+                        // Restore last played audio song & exact paused position on cold launch
+                        val savedId = prefs.getString("last_track_id", null)
+                        val savedPos = prefs.getLong("last_track_pos_ms", 0L).coerceAtLeast(0L)
+                        if (!savedId.isNullOrBlank()) {
+                            viewModelScope.launch(Dispatchers.IO) {
+                                val item = libraryRepo.get(savedId)?.takeIf { it.exists && it.kind == "audio" } ?: return@launch
+                                val q = buildQueueFor(item).let { list ->
+                                    if (list.any { it.id == item.id }) list else listOf(item) + list
+                                }
+                                val durMs = item.durationSec * 1000L
+                                val clampedPos = if (durMs > 5_000L && savedPos >= durMs - 2_000L) {
+                                    0L
+                                } else {
+                                    savedPos.coerceIn(0L, if (durMs > 0L) durMs else savedPos)
+                                }
+                                viewModelScope.launch(Dispatchers.Main) {
+                                    if (_ui.value.currentPlayerItem != null || ctrl.mediaItemCount > 0) return@launch
+                                    pendingRestoredAudio = true
+                                    lastPersistedTrackPosMs = clampedPos
+                                    _ui.update {
+                                        it.copy(
+                                            currentPlayerItem = item,
+                                            isPlaying = false,
+                                            positionMs = clampedPos,
+                                            durationMs = durMs,
+                                            playerQueue = q,
+                                        )
+                                    }
+                                    if (_ui.value.autoLyrics) loadLyricsForCurrent(force = false)
+                                }
                             }
                         }
                     }
@@ -461,13 +506,41 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
+    private fun persistLastTrack(item: MediaItem, posMs: Long) {
+        if (item.kind != "audio") return
+        prefs.edit()
+            .putString("last_track_id", item.id)
+            .putLong("last_track_pos_ms", posMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    private fun clearLastTrack() {
+        prefs.edit()
+            .remove("last_track_id")
+            .remove("last_track_pos_ms")
+            .apply()
+    }
+
     private fun saveCurrentPosition() {
         val p = mediaController ?: return
         val cur = _ui.value.currentPlayerItem ?: return
+        val pos = if (pendingRestoredAudio || p.mediaItemCount == 0) {
+            _ui.value.positionMs.coerceAtLeast(0L)
+        } else if (p.currentMediaItem?.mediaId == cur.id) {
+            p.currentPosition.coerceAtLeast(0L)
+        } else {
+            return
+        }
+        val dur = if (pendingRestoredAudio || p.mediaItemCount == 0) {
+            _ui.value.durationMs.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
+        } else {
+            p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
+        }
+        if (cur.kind == "audio") {
+            lastPersistedTrackPosMs = pos
+            persistLastTrack(cur, pos)
+        }
         if (!_ui.value.resumeEnabled || !canResumeItem(cur)) return
-        if (p.currentMediaItem?.mediaId != cur.id) return
-        val pos = p.currentPosition.coerceAtLeast(0L)
-        val dur = p.duration.takeIf { it > 0L } ?: (cur.durationSec * 1000L)
         lastSavedPosMs = pos
         viewModelScope.launch(Dispatchers.IO) {
             libraryRepo.updatePosition(cur.id, pos, dur)
@@ -1581,7 +1654,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (overrideQueue == null && cur.currentPlayerItem?.id == item.id) {
             if (openFull && !cur.fullPlayerOpen) {
                 _ui.update { it.copy(fullPlayerOpen = true) }
-                if (!p.isPlaying) p.play()
+                if (!p.isPlaying) togglePlayPause()
             } else {
                 togglePlayPause()
             }
@@ -1589,16 +1662,19 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
 
         saveCurrentPosition()
+        pendingRestoredAudio = false
         val queue = (overrideQueue ?: buildQueueFor(item)).let { q ->
             if (q.any { it.id == item.id }) q else listOf(item) + q
         }
         val startIdx = queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-        // Resume only for videos or long podcasts (>=15 min); songs ALWAYS start from 0:00
+        // Resume only for videos or long podcasts (>=15 min); switching to a song ALWAYS starts from 0:00
         val resumeMs = if (cur.resumeEnabled && canResumeItem(item) && item.lastPositionMs > 5_000L &&
             item.lastPositionMs < (item.durationSec * 1000L) - 10_000L
         ) item.lastPositionMs else 0L
         lastSavedPosMs = resumeMs
+        lastPersistedTrackPosMs = resumeMs
         crossfadeTriggeredFor = null
+        persistLastTrack(item, resumeMs)
 
         _ui.update {
             it.copy(
@@ -1737,7 +1813,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun stopPlayer() {
-        saveCurrentPosition()
+        pendingRestoredAudio = false
+        clearLastTrack()
         mediaController?.pause()
         mediaController?.stop()
         mediaController?.clearMediaItems()
@@ -1754,7 +1831,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun togglePlayPause() {
         val p = mediaController ?: return
-        if (_ui.value.currentPlayerItem == null) return
+        val s = _ui.value
+        val cur = s.currentPlayerItem ?: return
+        if (pendingRestoredAudio || p.mediaItemCount == 0) {
+            pendingRestoredAudio = false
+            val q = s.playerQueue.ifEmpty { buildQueueFor(cur) }.let { list ->
+                if (list.any { it.id == cur.id }) list else listOf(cur) + list
+            }
+            val startIdx = q.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+            val startMs = s.positionMs.coerceAtLeast(0L)
+            if (p.volume < 0.99f) p.volume = 1f
+            val wantRepeat = toExoRepeatMode(s.repeatMode)
+            if (p.repeatMode != wantRepeat) p.repeatMode = wantRepeat
+            if (p.shuffleModeEnabled != s.shuffle) p.shuffleModeEnabled = s.shuffle
+            if (kotlin.math.abs(p.playbackParameters.speed - s.playbackSpeed) > 0.01f) {
+                p.playbackParameters = PlaybackParameters(s.playbackSpeed)
+            }
+            p.setMediaItems(q.map { buildExoItem(it) }, startIdx, startMs)
+            p.prepare()
+            p.play()
+            return
+        }
         if (p.isPlaying) {
             p.pause()
         } else {
@@ -1765,15 +1862,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun seekTo(ms: Long) {
         val p = mediaController ?: return
-        val dur = p.duration.takeIf { it > 0L } ?: _ui.value.durationMs
+        val cur = _ui.value.currentPlayerItem
+        val dur = if (pendingRestoredAudio || p.mediaItemCount == 0) {
+            _ui.value.durationMs
+        } else {
+            p.duration.takeIf { it > 0L } ?: _ui.value.durationMs
+        }
         val clamped = if (dur > 0L) ms.coerceIn(0L, dur) else ms.coerceAtLeast(0L)
-        p.seekTo(clamped)
+        if (!pendingRestoredAudio && p.mediaItemCount > 0) {
+            p.seekTo(clamped)
+        }
         _ui.update { it.copy(positionMs = clamped) }
+        if (cur != null) {
+            lastPersistedTrackPosMs = clamped
+            persistLastTrack(cur, clamped)
+        }
     }
 
     fun seekBy(deltaMs: Long) {
         val p = mediaController ?: return
-        seekTo(p.currentPosition + deltaMs)
+        val base = if (pendingRestoredAudio || p.mediaItemCount == 0) _ui.value.positionMs else p.currentPosition
+        seekTo(base + deltaMs)
     }
 
     fun stepQueue(delta: Int, fromAutoNext: Boolean = false) {
@@ -1781,8 +1890,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val s = _ui.value
         val cur = s.currentPlayerItem ?: return
         saveCurrentPosition()
+        pendingRestoredAudio = false
         crossfadeTriggeredFor = null
         lastSavedPosMs = 0L
+        lastPersistedTrackPosMs = 0L
 
         if (p.mediaItemCount > 1) {
             if (p.volume < 0.99f) p.volume = 1f

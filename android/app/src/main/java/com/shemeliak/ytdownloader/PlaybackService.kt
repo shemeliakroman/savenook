@@ -24,6 +24,8 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
 
 /**
  * Background playback service powering lock-screen controls, notification shade,
@@ -147,11 +149,26 @@ private class AlwaysSkipForwardingPlayer(player: Player) : ForwardingPlayer(play
     }
 
     override fun addListener(listener: Player.Listener) {
-        val wrapped = object : Player.Listener by listener {
-            override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
-                listener.onAvailableCommandsChanged(augmentCommands(availableCommands))
+        val wrapped = Proxy.newProxyInstance(
+            Player.Listener::class.java.classLoader,
+            arrayOf(Player.Listener::class.java),
+        ) { proxy, method, args ->
+            when (method.name) {
+                "equals" -> proxy === args?.getOrNull(0)
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "AlwaysSkipListener($listener)"
+                "onAvailableCommandsChanged" -> {
+                    val cmds = args?.getOrNull(0) as? Player.Commands
+                    if (cmds != null) listener.onAvailableCommandsChanged(augmentCommands(cmds))
+                    null
+                }
+                else -> try {
+                    if (args == null) method.invoke(listener) else method.invoke(listener, *args)
+                } catch (e: InvocationTargetException) {
+                    throw e.targetException
+                }
             }
-        }
+        } as Player.Listener
         synchronized(listenerMap) { listenerMap[listener] = wrapped }
         super.addListener(wrapped)
     }
