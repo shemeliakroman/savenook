@@ -93,8 +93,10 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInFull
@@ -123,11 +125,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -143,6 +144,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -175,6 +177,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -1416,7 +1419,9 @@ private fun SettingsScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = palette.kofiCoral),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text(I18n.tr(state.lang, "support"), color = Color.White, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.LocalCafe, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(cleanButtonLabel(I18n.tr(state.lang, "support")), color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1575,42 +1580,49 @@ private fun DownloadTab(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = palette.kofiCoral,
-                    onClick = onOpenSupport,
-                    modifier = Modifier.height(32.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = I18n.tr(state.lang, "support"),
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.kofiCoral,
+                        onClick = onOpenSupport,
+                        modifier = Modifier.height(34.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                        ) {
+                            Icon(Icons.Default.LocalCafe, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = cleanButtonLabel(I18n.tr(state.lang, "support")),
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = palette.card,
-                    border = BorderStroke(1.dp, palette.cardBorder),
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(17.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.card,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
         }
 
-        // URL / Search input
+        // URL / Search input — Search & Paste buttons are exact 50x50dp twins!
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedTextField(
                 value = state.urlText,
@@ -1637,31 +1649,33 @@ private fun DownloadTab(
                 modifier = Modifier.weight(1f),
             )
 
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.card,
-                border = BorderStroke(1.dp, palette.cardBorder),
-                onClick = { vm.runSearch() },
-                modifier = Modifier.size(48.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Search, contentDescription = I18n.tr(state.lang, "search_btn"), tint = palette.textPrimary)
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    onClick = { vm.runSearch() },
+                    modifier = Modifier.size(50.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Search, contentDescription = I18n.tr(state.lang, "search_btn"), tint = palette.textPrimary, modifier = Modifier.size(22.dp))
+                    }
                 }
-            }
 
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = palette.card,
-                border = BorderStroke(1.dp, palette.cardBorder),
-                onClick = {
-                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    val pasted = cb?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                    if (!pasted.isNullOrBlank()) vm.onUrlChanged(pasted.trim())
-                },
-                modifier = Modifier.height(48.dp),
-            ) {
-                Row(modifier = Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ContentPaste, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    onClick = {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val pasted = cb?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        if (!pasted.isNullOrBlank()) vm.onUrlChanged(pasted.trim())
+                    },
+                    modifier = Modifier.size(50.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = I18n.tr(state.lang, "paste"), tint = palette.textPrimary, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
         }
@@ -2175,217 +2189,260 @@ private fun LibraryTab(
             )
         }
 
-        // Compact primary row: filter pills + 🔍 + optional update dot + ⚙ settings
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
-                    val lbl = if (key == "favorites") "❤️" else I18n.tr(state.lang, trKey)
-                    val sel = state.libFilter == key
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (sel) palette.accent else palette.inputBg,
-                        border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
-                        onClick = { vm.setLibFilter(key) },
-                    ) {
-                        Text(
-                            text = lbl,
-                            color = if (sel) Color.White else palette.textPrimary,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        // Pixel-perfect uniform primary row: every chip & icon button is exact 34dp tall with exact 6dp gaps!
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                    listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
+                        val sel = state.libFilter == key
+                        if (key == "favorites") {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) palette.accent else palette.inputBg,
+                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setLibFilter(key) },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Favorite,
+                                        contentDescription = I18n.tr(state.lang, trKey),
+                                        tint = if (sel) Color.White else palette.accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) palette.accent else palette.inputBg,
+                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setLibFilter(key) },
+                                modifier = Modifier.height(34.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    Text(
+                                        text = I18n.tr(state.lang, trKey),
+                                        color = if (sel) Color.White else palette.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
+                    border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
+                    onClick = {
+                        if (searchOpen && state.libQuery.isNotEmpty()) vm.setLibQuery("")
+                        searchOpen = !searchOpen
+                    },
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search",
+                            tint = if (searchOpen || state.libQuery.isNotEmpty()) Color.White else palette.textPrimary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
-            }
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
-                border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
-                onClick = {
-                    if (searchOpen && state.libQuery.isNotEmpty()) vm.setLibQuery("")
-                    searchOpen = !searchOpen
-                },
-                modifier = Modifier.size(30.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = if (searchOpen || state.libQuery.isNotEmpty()) Color.White else palette.textPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            if (state.appUpdateTag != null) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = palette.accent,
-                    onClick = onOpenUpdate,
-                    modifier = Modifier.size(30.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color.White, modifier = Modifier.size(16.dp))
+                if (state.appUpdateTag != null) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.accent,
+                        onClick = onOpenUpdate,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
-            }
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = palette.card,
-                border = BorderStroke(1.dp, palette.cardBorder),
-                onClick = onOpenSettings,
-                modifier = Modifier.size(30.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
 
         // Source filter chips (#7: All / Downloaded / On device) when device media exists
         if (state.hasDeviceItems || state.libSource != "all") {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            ) {
-                listOf("all" to "src_all", "downloaded" to "src_downloaded", "device" to "src_device").forEach { (k, tk) ->
-                    val sel = state.libSource == k
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (sel) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
-                        border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
-                        onClick = { vm.setLibSource(k) },
-                    ) {
-                        Text(
-                            I18n.tr(state.lang, tk),
-                            color = if (sel) palette.accent else palette.textMuted,
-                            fontSize = 11.sp,
-                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                        )
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
+                    listOf("all" to "src_all", "downloaded" to "src_downloaded", "device" to "src_device").forEach { (k, tk) ->
+                        val sel = state.libSource == k
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (sel) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
+                            border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                            onClick = { vm.setLibSource(k) },
+                            modifier = Modifier.height(28.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(
+                                    I18n.tr(state.lang, tk),
+                                    color = if (sel) palette.accent else palette.textMuted,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Auto-hiding compact utility strip (collapses smoothly while scrolling down)
+        // Auto-hiding uniform utility strip: every button & sort chip is exact 32dp tall with exact 6dp gaps!
         AnimatedVisibility(visible = showToolsRow || state.scanningCount != null) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                val statsText = if (state.scanningCount != null) I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
-                else I18n.tr(state.lang, "lib_stats", "n" to state.libraryItems.size, "size" to MainViewModel.formatSize(state.totalLibraryBytes))
-                Text(statsText, color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    val statsText = if (state.scanningCount != null) I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
+                    else I18n.tr(state.lang, "lib_stats", "n" to state.libraryItems.size, "size" to MainViewModel.formatSize(state.totalLibraryBytes))
+                    Text(statsText, color = palette.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = palette.card,
-                        border = BorderStroke(1.dp, palette.cardBorder),
-                        onClick = {
-                            val next = when (state.libLayout) {
-                                "compact" -> "normal"
-                                "normal" -> "grid"
-                                else -> "compact"
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = palette.card,
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                            onClick = {
+                                val next = when (state.libLayout) {
+                                    "compact" -> "normal"
+                                    "normal" -> "grid"
+                                    else -> "compact"
+                                }
+                                vm.setLibLayout(next)
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                val icon = when (state.libLayout) {
+                                    "compact" -> Icons.Default.ViewHeadline
+                                    "grid" -> Icons.Default.GridView
+                                    else -> Icons.Default.ViewAgenda
+                                }
+                                Icon(icon, contentDescription = I18n.tr(state.lang, "lib_layout_label"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                             }
-                            vm.setLibLayout(next)
-                        },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            val icon = when (state.libLayout) {
-                                "compact" -> Icons.Default.ViewHeadline
-                                "grid" -> Icons.Default.GridView
-                                else -> Icons.Default.ViewAgenda
+                        }
+                        Box {
+                            val sortLabelKey = when (state.libSort) {
+                                "oldest" -> "sort_oldest"
+                                "name" -> "sort_name"
+                                "size" -> "sort_size"
+                                "custom" -> "sort_custom"
+                                else -> "sort_newest"
                             }
-                            Icon(icon, contentDescription = I18n.tr(state.lang, "lib_layout_label"), tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = palette.card,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                onClick = { sortMenuOpen = true },
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(start = 10.dp, end = 6.dp),
+                                ) {
+                                    Text(
+                                        I18n.tr(state.lang, sortLabelKey),
+                                        color = palette.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }, containerColor = palette.card) {
+                                listOf(
+                                    "newest" to "sort_newest",
+                                    "oldest" to "sort_oldest",
+                                    "name" to "sort_name",
+                                    "size" to "sort_size",
+                                    "custom" to "sort_custom",
+                                ).forEach { (sKey, trKey) ->
+                                    DropdownMenuItem(
+                                        text = { Text(I18n.tr(state.lang, trKey), color = if (state.libSort == sKey) palette.accent else palette.textPrimary) },
+                                        onClick = { sortMenuOpen = false; vm.setLibSort(sKey) }
+                                    )
+                                }
+                            }
                         }
-                    }
-                    Box {
-                        val sortLabelKey = when (state.libSort) {
-                            "oldest" -> "sort_oldest"
-                            "name" -> "sort_name"
-                            "size" -> "sort_size"
-                            "custom" -> "sort_custom"
-                            else -> "sort_newest"
-                        }
-                        Surface(shape = RoundedCornerShape(8.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = { sortMenuOpen = true }) {
-                            Text(
-                                "${I18n.tr(state.lang, sortLabelKey)} ▾",
-                                color = palette.textPrimary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                        DropdownMenu(expanded = sortMenuOpen, onDismissRequest = { sortMenuOpen = false }, containerColor = palette.card) {
-                            listOf(
-                                "newest" to "sort_newest",
-                                "oldest" to "sort_oldest",
-                                "name" to "sort_name",
-                                "size" to "sort_size",
-                                "custom" to "sort_custom",
-                            ).forEach { (sKey, trKey) ->
-                                DropdownMenuItem(
-                                    text = { Text(I18n.tr(state.lang, trKey), color = if (state.libSort == sKey) palette.accent else palette.textPrimary) },
-                                    onClick = { sortMenuOpen = false; vm.setLibSort(sKey) }
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (state.selectionMode) palette.accent else palette.card,
+                            border = BorderStroke(1.dp, if (state.selectionMode) palette.accent else palette.cardBorder),
+                            onClick = { vm.toggleSelectionMode() },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Checklist,
+                                    contentDescription = "Select",
+                                    tint = if (state.selectionMode) Color.White else palette.textPrimary,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (state.selectionMode) palette.accent else palette.card,
-                        border = BorderStroke(1.dp, if (state.selectionMode) palette.accent else palette.cardBorder),
-                        onClick = { vm.toggleSelectionMode() },
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                Icons.Default.Checklist,
-                                contentDescription = "Select",
-                                tint = if (state.selectionMode) Color.White else palette.textPrimary,
-                                modifier = Modifier.size(15.dp),
-                            )
-                        }
-                    }
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = palette.card,
-                            border = BorderStroke(1.dp, palette.cardBorder),
-                            onClick = { addMenuOpen = true },
-                            modifier = Modifier.size(28.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Add, contentDescription = I18n.tr(state.lang, "lib_add_menu"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = palette.card,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                onClick = { addMenuOpen = true },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Add, contentDescription = I18n.tr(state.lang, "lib_add_menu"), tint = palette.textPrimary, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                            DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }, containerColor = palette.card) {
+                                DropdownMenuItem(
+                                    text = { Text(I18n.tr(state.lang, "lib_add_files"), color = palette.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = palette.textMuted) },
+                                    onClick = { addMenuOpen = false; onPickFiles() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(I18n.tr(state.lang, "lib_add_folder"), color = palette.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textMuted) },
+                                    onClick = { addMenuOpen = false; onPickFolder() },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(I18n.tr(state.lang, "lib_scan_device"), color = palette.textPrimary) },
+                                    leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = palette.accent) },
+                                    onClick = { addMenuOpen = false; onScanDevice() },
+                                )
                             }
                         }
-                        DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }, containerColor = palette.card) {
-                            DropdownMenuItem(
-                                text = { Text(I18n.tr(state.lang, "lib_add_files"), color = palette.textPrimary) },
-                                leadingIcon = { Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = palette.textMuted) },
-                                onClick = { addMenuOpen = false; onPickFiles() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(I18n.tr(state.lang, "lib_add_folder"), color = palette.textPrimary) },
-                                leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textMuted) },
-                                onClick = { addMenuOpen = false; onPickFolder() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(I18n.tr(state.lang, "lib_scan_device"), color = palette.textPrimary) },
-                                leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = palette.accent) },
-                                onClick = { addMenuOpen = false; onScanDevice() },
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = palette.card,
-                        border = BorderStroke(1.dp, palette.cardBorder),
-                        onClick = vm::refreshLibrary,
-                        modifier = Modifier.size(28.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Refresh, contentDescription = I18n.tr(state.lang, "lib_refresh"), tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = palette.card,
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                            onClick = vm::refreshLibrary,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Refresh, contentDescription = I18n.tr(state.lang, "lib_refresh"), tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -3239,41 +3296,51 @@ private fun ModeButton(selected: Boolean, label: String, palette: AppPalette, on
     }
 }
 
+private fun cleanButtonLabel(raw: String): String =
+    raw.trim().removePrefix("☕").removePrefix("↓").removePrefix("■").trim()
+
 @Composable
 private fun ChoicePill(selected: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(9.dp),
-        color = if (selected) palette.accent else palette.inputBg,
-        border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
-        onClick = onClick,
-    ) {
-        Text(
-            text = label,
-            color = if (selected) Color.White else palette.textPrimary,
-            fontSize = 12.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = if (selected) palette.accent else palette.inputBg,
+            border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
+            onClick = onClick,
+            modifier = Modifier.height(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text(
+                    text = label,
+                    color = if (selected) Color.White else palette.textPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun OptionChip(checked: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
-    FilterChip(
-        selected = checked,
-        onClick = onClick,
-        label = { Text(label, fontSize = 12.sp) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = palette.accent.copy(alpha = 0.22f),
-            selectedLabelColor = palette.textPrimary,
-            containerColor = palette.inputBg,
-            labelColor = palette.textMuted,
-        ),
-        border = FilterChipDefaults.filterChipBorder(
-            enabled = true,
-            selected = checked,
-            borderColor = palette.cardBorder,
-            selectedBorderColor = palette.accent,
-        )
-    )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = if (checked) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
+            border = BorderStroke(1.dp, if (checked) palette.accent else palette.cardBorder),
+            onClick = onClick,
+            modifier = Modifier.height(34.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text(
+                    text = label,
+                    color = if (checked) palette.textPrimary else palette.textMuted,
+                    fontSize = 12.sp,
+                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }

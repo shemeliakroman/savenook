@@ -506,6 +506,14 @@ fun PlayerScreen(
     var lastNonZeroVol by remember { mutableFloatStateOf(volumeFraction.coerceAtLeast(0.4f)) }
     var draggingVolume by remember { mutableStateOf(false) }
 
+    LaunchedEffect(state.fullPlayerOpen, item.id) {
+        if (!draggingVolume) {
+            val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()
+            volumeFraction = cur.coerceIn(0f, 1f)
+            if (cur > 0.01f) lastNonZeroVol = cur
+        }
+    }
+
     DisposableEffect(context, audioMgr, maxVol) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {

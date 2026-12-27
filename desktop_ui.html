@@ -10,9 +10,10 @@
   --border:#30303c; --text:#f2f2f7; --muted:#8e8e9e;
   --accent:#e5383b; --accent-h:#ff4b4e; --kofi:#ff5e5b;
   --ok:#5cd67a; --warn:#f4a261; --err:#ff6b6b;
-  --input:#16161c; --nav:#111116;
+  --input:#16161c; --nav:#111116; --track:rgba(255,255,255,.20);
 }
 *{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
+.ic{display:inline-block;vertical-align:middle;flex-shrink:0;fill:currentColor}
 input,textarea,select{user-select:text;-webkit-user-select:text;font-family:inherit}
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;font-size:13.5px}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
@@ -47,17 +48,17 @@ button{font-family:inherit;cursor:pointer;border:none;background:none;color:inhe
   transition:color .2s;white-space:nowrap;
 }
 .seg-btn.active{color:var(--accent)}
-.top-right{display:flex;align-items:center;gap:8px}
+.top-right{display:flex;align-items:center;gap:7px}
 .pill-accent{
-  background:var(--accent);color:#fff;padding:6px 11px;border-radius:9px;
-  font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;
-  transition:opacity .15s,transform .12s;
+  background:var(--accent);color:#fff;height:34px;padding:0 12px;border-radius:10px;
+  font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  transition:opacity .15s,transform .12s;white-space:nowrap;
 }
 .pill-accent:hover{opacity:.92}
 .pill-kofi{
-  background:var(--kofi);color:#fff;padding:6px 12px;border-radius:9px;
-  font-size:12px;font-weight:700;display:inline-flex;align-items:center;gap:5px;
-  transition:opacity .15s;
+  background:var(--kofi);color:#fff;height:34px;padding:0 12px;border-radius:10px;
+  font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  transition:opacity .15s;white-space:nowrap;
 }
 .pill-kofi:hover{opacity:.92}
 .icon-btn{
@@ -67,7 +68,33 @@ button{font-family:inherit;cursor:pointer;border:none;background:none;color:inhe
 }
 .icon-btn:hover{background:var(--card2)}
 .icon-btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
-.icon-btn.sm{width:30px;height:30px;border-radius:8px}
+.icon-btn.sm{width:32px;height:32px;border-radius:9px}
+.icon-btn.lg{width:42px;height:42px;border-radius:11px}
+
+/* Uniform non-splitting Library toolbar */
+.lib-toolbar{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.lib-filters{
+  display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;
+}
+.lib-filters::-webkit-scrollbar{display:none}
+.lib-tools{
+  display:flex;align-items:center;gap:6px;flex-wrap:nowrap;flex-shrink:0;
+}
+.lib-chip{
+  height:34px;padding:0 12px;border-radius:10px;background:var(--input);border:1px solid var(--border);
+  color:var(--text);font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  transition:all .15s;white-space:nowrap;flex-shrink:0;
+}
+.lib-chip:hover{background:var(--card2)}
+.lib-chip.active{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+.lib-chip.sq{width:34px;padding:0}
+.lib-sort-sel{
+  height:34px;padding:0 10px;border-radius:10px;background:var(--card);border:1px solid var(--border);
+  color:var(--text);font-size:12px;font-weight:500;outline:none;cursor:pointer;max-width:136px;
+}
+.lib-sort-sel:focus{border-color:var(--accent)}
 
 /* Main viewport */
 .viewport{flex:1;overflow:hidden;position:relative}
@@ -93,18 +120,18 @@ button{font-family:inherit;cursor:pointer;border:none;background:none;color:inhe
 .grow{flex:1;min-width:0}
 
 .inp{
-  width:100%;background:var(--input);border:1px solid var(--border);border-radius:11px;
-  color:var(--text);padding:10px 13px;font-size:13.5px;outline:none;
+  width:100%;height:42px;background:var(--input);border:1px solid var(--border);border-radius:11px;
+  color:var(--text);padding:0 13px;font-size:13.5px;outline:none;
   transition:border-color .15s;
 }
 .inp:focus{border-color:var(--accent)}
-.inp-sm{padding:7px 10px;font-size:12.5px;border-radius:9px}
+.inp-sm{height:34px;padding:0 10px;font-size:12.5px;border-radius:10px}
 select.inp{cursor:pointer}
 
 /* Pills & buttons */
 .chip{
-  padding:6px 12px;border-radius:9px;background:var(--input);border:1px solid var(--border);
-  color:var(--text);font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;gap:6px;
+  height:34px;padding:0 12px;border-radius:10px;background:var(--input);border:1px solid var(--border);
+  color:var(--text);font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;gap:6px;
   transition:all .15s;white-space:nowrap;
 }
 .chip:hover{background:var(--card2)}
@@ -112,13 +139,14 @@ select.inp{cursor:pointer}
 .chip.soft.active{background:color-mix(in srgb,var(--accent) 20%,transparent);border-color:var(--accent);color:var(--accent)}
 .mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .mode-btn{
-  padding:10px;border-radius:11px;background:var(--input);border:1px solid var(--border);
-  color:var(--text);font-size:13.5px;font-weight:600;text-align:center;transition:all .15s;
+  height:42px;border-radius:11px;background:var(--input);border:1px solid var(--border);
+  color:var(--text);font-size:13.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  transition:all .15s;
 }
 .mode-btn.active{background:var(--accent);border-color:var(--accent);color:#fff}
 
 .btn-primary{
-  background:var(--accent);color:#fff;padding:12px 18px;border-radius:12px;
+  background:var(--accent);color:#fff;height:44px;padding:0 18px;border-radius:12px;
   font-size:14.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:7px;
   transition:opacity .15s,transform .1s;
 }
@@ -127,9 +155,9 @@ select.inp{cursor:pointer}
 .btn-primary:disabled{opacity:.45;cursor:not-allowed}
 .btn-outline{
   background:var(--card2);border:1px solid var(--border);color:var(--text);
-  padding:8px 13px;border-radius:10px;font-size:12.5px;font-weight:600;
+  height:34px;padding:0 12px;border-radius:10px;font-size:12.5px;font-weight:600;
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  transition:background .15s;
+  transition:background .15s;white-space:nowrap;
 }
 .btn-outline:hover{background:var(--hover)}
 .btn-danger{background:color-mix(in srgb,var(--err) 18%,transparent);border:1px solid var(--err);color:var(--err)}
@@ -262,10 +290,14 @@ select.inp{cursor:pointer}
 .icon-opt span{font-size:11px;color:var(--muted);font-weight:600}
 .icon-opt.active span{color:var(--text)}
 
-/* Sleek Seek & Volume Sliders */
+/* Sleek Seek & Volume Sliders with live active accent fill */
 .sleek-range{
   -webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:99px;
-  background:rgba(255,255,255,.2);outline:none;cursor:pointer;
+  background:linear-gradient(to right, var(--accent) var(--val,0%), var(--track) var(--val,0%));
+  outline:none;cursor:pointer;
+}
+.player-overlay .sleek-range{
+  background:linear-gradient(to right, var(--accent) var(--val,0%), rgba(255,255,255,.22) var(--val,0%));
 }
 .sleek-range::-webkit-slider-thumb{
   -webkit-appearance:none;appearance:none;width:15px;height:15px;border-radius:50%;
@@ -325,11 +357,12 @@ select.inp{cursor:pointer}
   background:linear-gradient(180deg,rgba(0,0,0,.78),transparent);
 }
 .p-icon{
-  width:36px;height:36px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;
-  color:#fff;font-size:16px;transition:background .15s;
+  width:38px;height:38px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;
+  color:#fff;transition:background .15s,color .15s;flex-shrink:0;
 }
 .p-icon:hover{background:rgba(255,255,255,.14)}
 .p-icon.active{color:var(--accent);background:rgba(255,255,255,.12)}
+.p-icon.lg{width:48px;height:48px;border-radius:50%}
 .player-center{
   flex:1;position:relative;z-index:3;display:flex;flex-direction:column;
   align-items:center;justify-content:center;padding:16px 28px;gap:16px;
@@ -357,12 +390,13 @@ select.inp{cursor:pointer}
 .p-big-play:hover{transform:scale(1.05)}
 .player-sec-row{display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}
 .p-pill{
-  padding:5px 12px;border-radius:9px;background:rgba(255,255,255,.14);color:#fff;
-  font-size:12.5px;font-weight:600;transition:background .15s;
+  height:32px;padding:0 12px;border-radius:9px;background:rgba(255,255,255,.14);color:#fff;
+  font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  transition:background .15s;white-space:nowrap;
 }
 .p-pill.active{background:var(--accent)}
 .player-vol-row{
-  display:flex;align-items:center;gap:10px;max-width:440px;width:100%;margin:0 auto;
+  display:flex;align-items:center;gap:8px;max-width:460px;width:100%;margin:0 auto;
 }
 
 /* Side Drawer inside Player (Lyrics / EQ / Queue) */
@@ -430,13 +464,13 @@ select.inp{cursor:pointer}
   <header class="topbar">
     <div class="seg-tabs" id="segTabs">
       <div class="seg-pill"></div>
-      <button class="seg-btn active" id="tabBtn0" onclick="switchTab(0)">⬇ <span id="lblTabDl">Завантаження</span></button>
-      <button class="seg-btn" id="tabBtn1" onclick="switchTab(1)">▶ <span id="lblTabLib">Бібліотека</span></button>
+      <button class="seg-btn active" id="tabBtn0" onclick="switchTab(0)"><span data-ic="download" data-sz="18"></span><span id="lblTabDl">Завантаження</span></button>
+      <button class="seg-btn" id="tabBtn1" onclick="switchTab(1)"><span data-ic="library" data-sz="18"></span><span id="lblTabLib">Бібліотека</span></button>
     </div>
     <div class="top-right">
-      <button class="pill-accent hidden" id="hdrUpdBtn" onclick="openUpdateModal()">⬇ <span id="hdrUpdTxt"></span></button>
-      <button class="pill-kofi" id="hdrKofiBtn" onclick="openExternalUrl(S.kofi_url)">☕ Підтримати</button>
-      <button class="icon-btn" id="hdrSetBtn" onclick="openSettings(true)" title="Settings">⚙</button>
+      <button class="pill-accent hidden" id="hdrUpdBtn" onclick="openUpdateModal()"><span data-ic="update" data-sz="16"></span><span id="hdrUpdTxt"></span></button>
+      <button class="pill-kofi" id="hdrKofiBtn" onclick="openExternalUrl(S.kofi_url)"><span data-ic="coffee" data-sz="15"></span><span id="hdrKofiTxt">Підтримати</span></button>
+      <button class="icon-btn" id="hdrSetBtn" onclick="openSettings(true)" title="Settings"><span data-ic="settings" data-sz="19"></span></button>
     </div>
   </header>
 
@@ -447,8 +481,8 @@ select.inp{cursor:pointer}
       <div class="container">
         <div class="row-nowrap">
           <input class="inp grow" id="urlInput" placeholder="Встав посилання на відео, трек або плейлист…" oninput="onUrlInput()" onkeydown="if(event.key==='Enter')startDownload()">
-          <button class="icon-btn" id="btnSearch" onclick="triggerSearch()" title="Search">🔍</button>
-          <button class="icon-btn" id="btnPaste" onclick="pasteClipboard()" title="Paste">📋</button>
+          <button class="icon-btn lg" id="btnSearch" onclick="triggerSearch()" title="Search"><span data-ic="search" data-sz="20"></span></button>
+          <button class="icon-btn lg" id="btnPaste" onclick="pasteClipboard()" title="Paste"><span data-ic="paste" data-sz="20"></span></button>
         </div>
 
         <!-- In-app Search results -->
@@ -458,7 +492,7 @@ select.inp{cursor:pointer}
               <button class="chip active" id="srYtBtn" onclick="triggerSearch('yt')">YouTube</button>
               <button class="chip" id="srScBtn" onclick="triggerSearch('sc')">SoundCloud</button>
             </div>
-            <button class="icon-btn sm" onclick="hideSearch()">✕</button>
+            <button class="icon-btn sm" onclick="hideSearch()"><span data-ic="close" data-sz="17"></span></button>
           </div>
           <div id="searchResults" style="display:flex;flex-direction:column;gap:6px"></div>
         </div>
@@ -466,7 +500,7 @@ select.inp{cursor:pointer}
         <!-- Preview card -->
         <div class="card" id="previewCard">
           <div class="preview-box">
-            <div class="preview-thumb" id="prevThumb">🎬</div>
+            <div class="preview-thumb" id="prevThumb"></div>
             <div class="grow">
               <div id="prevPlat"></div>
               <div id="prevTitle" style="font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical"></div>
@@ -479,8 +513,8 @@ select.inp{cursor:pointer}
         <div class="card">
           <div class="muted" style="font-size:12px" id="lblWhat">Що качати</div>
           <div class="mode-grid">
-            <button class="mode-btn active" id="modeVideoBtn" onclick="setMode('video')">🎬 Відео</button>
-            <button class="mode-btn" id="modeAudioBtn" onclick="setMode('audio')">🎵 Аудіо</button>
+            <button class="mode-btn active" id="modeVideoBtn" onclick="setMode('video')"><span data-ic="videocam" data-sz="18"></span><span id="lblModeVideo">Відео</span></button>
+            <button class="mode-btn" id="modeAudioBtn" onclick="setMode('audio')"><span data-ic="music" data-sz="18"></span><span id="lblModeAudio">Аудіо</span></button>
           </div>
 
           <div class="muted" style="font-size:12px" id="lblFormat">Формат</div>
@@ -490,14 +524,14 @@ select.inp{cursor:pointer}
           <div class="row" id="qualRow"></div>
 
           <div class="row-nowrap" style="margin-top:2px">
-            <div class="inp inp-sm grow muted" id="folderDisplay" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
-            <button class="btn-outline" onclick="pickDownloadFolder()">📁</button>
-            <button class="btn-outline" onclick="openDownloadFolder()">↗</button>
+            <div class="inp inp-sm grow muted" id="folderDisplay" style="display:flex;align-items:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+            <button class="icon-btn" onclick="pickDownloadFolder()" title="Choose folder"><span data-ic="folder" data-sz="18"></span></button>
+            <button class="icon-btn" onclick="openDownloadFolder()" title="Open folder"><span data-ic="open_ext" data-sz="18"></span></button>
           </div>
 
           <button class="row-between" style="padding:4px 0;color:var(--muted);font-size:12.5px" onclick="toggleMoreOpts()">
             <span id="lblMoreOpts">Додаткові параметри</span>
-            <span id="moreChevron">▾</span>
+            <span id="moreChevron" data-ic="chev_down" data-sz="18"></span>
           </button>
           <div class="hidden" id="moreOptsBox" style="display:flex;flex-direction:column;gap:9px;padding-top:2px">
             <div class="row">
@@ -518,8 +552,8 @@ select.inp{cursor:pointer}
 
         <!-- Download action -->
         <div class="row-nowrap">
-          <button class="btn-primary grow" id="dlBtn" onclick="startDownload()">↓ Скачати</button>
-          <button class="btn-outline btn-danger hidden" id="cancelDlBtn" onclick="cancelDownload()">■ Стоп</button>
+          <button class="btn-primary grow" id="dlBtn" onclick="startDownload()"><span data-ic="download" data-sz="19"></span><span id="dlBtnTxt">Скачати</span></button>
+          <button class="btn-outline btn-danger hidden" id="cancelDlBtn" style="height:44px;padding:0 16px" onclick="cancelDownload()"><span data-ic="stop" data-sz="18"></span><span id="cancelDlTxt">Стоп</span></button>
         </div>
 
         <!-- Progress & status -->
@@ -539,8 +573,8 @@ select.inp{cursor:pointer}
               <div id="doneMeta" class="muted" style="font-size:12px"></div>
             </div>
             <div class="row">
-              <button class="pill-accent" id="donePlayBtn">▶ Відтворити</button>
-              <button class="icon-btn sm" id="doneFolderBtn" title="Show in folder">📁</button>
+              <button class="pill-accent" id="donePlayBtn"><span data-ic="play" data-sz="17"></span><span id="donePlayTxt">Відтворити</span></button>
+              <button class="icon-btn" id="doneFolderBtn" title="Show in folder"><span data-ic="folder" data-sz="18"></span></button>
             </div>
           </div>
         </div>
@@ -549,7 +583,7 @@ select.inp{cursor:pointer}
         <div class="row-between muted" style="font-size:12px;padding:4px 2px">
           <div class="row">
             <span id="toolsLbl"></span>
-            <button class="chip hidden" id="installToolsBtn" style="padding:3px 9px;font-size:11px" onclick="installTools()"></button>
+            <button class="chip hidden" id="installToolsBtn" style="height:26px;padding:0 9px;font-size:11px" onclick="installTools()"></button>
           </div>
           <button class="muted" id="ytdlpUpdBtn" style="font-size:12px" onclick="updateYtDlp()"></button>
         </div>
@@ -563,30 +597,30 @@ select.inp{cursor:pointer}
         <div class="batch-bar hidden" id="batchBar">
           <span id="batchCount" style="font-weight:700;font-size:13px"></span>
           <div class="row">
-            <button class="chip" onclick="selectAllVisible()" id="btnSelectAll"></button>
-            <button class="icon-btn sm" onclick="batchAction('favorite')" title="Favorite">❤️</button>
-            <button class="icon-btn sm" onclick="openBatchPlaylistMenu(event)" title="Add to playlist">➕</button>
-            <button class="icon-btn sm" style="color:var(--err)" onclick="openBatchDeleteModal()" title="Delete">🗑</button>
-            <button class="icon-btn sm" onclick="clearSelection()">✕</button>
+            <button class="chip" style="height:32px" onclick="selectAllVisible()" id="btnSelectAll"></button>
+            <button class="icon-btn sm" style="color:var(--accent)" onclick="batchAction('favorite')" title="Favorite"><span data-ic="heart" data-sz="17"></span></button>
+            <button class="icon-btn sm" onclick="openBatchPlaylistMenu(event)" title="Add to playlist"><span data-ic="pl_add" data-sz="18"></span></button>
+            <button class="icon-btn sm" style="color:var(--err)" onclick="openBatchDeleteModal()" title="Delete"><span data-ic="delete" data-sz="18"></span></button>
+            <button class="icon-btn sm" onclick="clearSelection()"><span data-ic="close" data-sz="17"></span></button>
           </div>
         </div>
 
         <!-- Hidden expandable search bar -->
         <div class="row-nowrap hidden" id="libSearchWrap">
           <input class="inp inp-sm grow" id="libSearchInput" placeholder="Пошук у бібліотеці…" oninput="onLibSearch()">
-          <button class="icon-btn sm" onclick="closeLibSearch()">✕</button>
+          <button class="icon-btn" onclick="closeLibSearch()"><span data-ic="close" data-sz="18"></span></button>
         </div>
 
-        <!-- Compact filter row -->
-        <div class="row-between">
-          <div class="row" id="libFilterPills"></div>
-          <div class="row">
-            <button class="icon-btn sm" id="btnToggleLibSearch" onclick="toggleLibSearch()" title="Search">🔍</button>
-            <button class="icon-btn sm" id="btnCycleLayout" onclick="cycleLibLayout()" title="Layout">☰</button>
-            <select class="inp inp-sm" id="libSortSel" style="width:auto;padding:5px 9px" onchange="setLibSort(this.value)"></select>
-            <button class="icon-btn sm" id="btnToggleSelect" onclick="toggleSelectionMode()" title="Multi-select">☑</button>
-            <button class="btn-outline" style="padding:5px 10px;font-size:12px" onclick="openAddMenu(event)" id="btnLibAdd">+ Додати ▾</button>
-            <button class="icon-btn sm" onclick="refreshLibrary()" title="Refresh">↻</button>
+        <!-- Uniform non-splitting Library toolbar -->
+        <div class="lib-toolbar">
+          <div class="lib-filters" id="libFilterPills"></div>
+          <div class="lib-tools">
+            <button class="icon-btn" id="btnToggleLibSearch" onclick="toggleLibSearch()" title="Search"><span data-ic="search" data-sz="18"></span></button>
+            <button class="icon-btn" id="btnCycleLayout" onclick="cycleLibLayout()" title="Layout"></button>
+            <select class="lib-sort-sel" id="libSortSel" onchange="setLibSort(this.value)"></select>
+            <button class="icon-btn" id="btnToggleSelect" onclick="toggleSelectionMode()" title="Multi-select"><span data-ic="checklist" data-sz="18"></span></button>
+            <button class="btn-outline" onclick="openAddMenu(event)" id="btnLibAdd"><span data-ic="add" data-sz="17"></span><span id="lblLibAdd">Додати</span><span data-ic="chev_down" data-sz="16"></span></button>
+            <button class="icon-btn" onclick="refreshLibrary()" title="Refresh"><span data-ic="refresh" data-sz="18"></span></button>
           </div>
         </div>
 
@@ -611,22 +645,22 @@ select.inp{cursor:pointer}
   <!-- Persistent Mini-Player -->
   <div class="mini-player" id="miniPlayer">
     <div class="mini-top">
-      <div class="mini-art" id="miniArt" onclick="openFullPlayer()">🎵</div>
+      <div class="mini-art" id="miniArt" onclick="openFullPlayer()"></div>
       <div class="mini-meta" onclick="openFullPlayer()">
         <div id="miniTitle" style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
         <div id="miniSub" class="muted" style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
       </div>
       <div class="mini-controls">
-        <button class="icon-btn sm" onclick="stepQueue(-1)">⏮</button>
-        <button class="mini-play" id="miniPlayBtn" onclick="togglePlayPause()">▶</button>
-        <button class="icon-btn sm" onclick="stepQueue(1)">⏭</button>
+        <button class="icon-btn sm" onclick="stepQueue(-1)" title="Previous"><span data-ic="prev" data-sz="19"></span></button>
+        <button class="mini-play" id="miniPlayBtn" onclick="togglePlayPause()"></button>
+        <button class="icon-btn sm" onclick="stepQueue(1)" title="Next"><span data-ic="next" data-sz="19"></span></button>
       </div>
       <div class="mini-vol">
-        <button class="muted" id="miniMuteBtn" onclick="toggleMute()" style="font-size:15px">🔊</button>
+        <button class="muted" id="miniMuteBtn" onclick="toggleMute()" style="display:inline-flex;align-items:center"></button>
         <input type="range" class="sleek-range slim" id="miniVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
       </div>
-      <button class="icon-btn sm" onclick="openFullPlayer()" title="Expand">⤢</button>
-      <button class="icon-btn sm" onclick="stopPlayer()" title="Close">✕</button>
+      <button class="icon-btn sm" onclick="openFullPlayer()" title="Expand"><span data-ic="expand" data-sz="16"></span></button>
+      <button class="icon-btn sm" onclick="stopPlayer()" title="Close"><span data-ic="close" data-sz="17"></span></button>
     </div>
     <div class="mini-seek-row">
       <span id="miniCur">0:00</span>
@@ -636,10 +670,10 @@ select.inp{cursor:pointer}
   </div>
 </div>
 
-<!-- SETTINGS FULL-PAGE OVERLAY (EXACT ANDROID PHOTO 4 CARD DESIGN!) -->
+<!-- SETTINGS FULL-PAGE OVERLAY (EXACT ANDROID CARD DESIGN) -->
 <div class="settings-overlay" id="settingsOverlay">
   <div class="settings-hdr">
-    <button class="icon-btn sm" onclick="openSettings(false)">←</button>
+    <button class="icon-btn" onclick="openSettings(false)"><span data-ic="arrow_back" data-sz="19"></span></button>
     <h2 id="setHdrTitle">Налаштування</h2>
   </div>
   <div class="settings-body">
@@ -655,24 +689,24 @@ select.inp{cursor:pointer}
   </div>
 
   <div class="player-hud-top">
-    <button class="p-icon" onclick="closeFullPlayer()" title="Back">⌄</button>
+    <button class="p-icon" id="pBackBtn" onclick="closeFullPlayer()" title="Back"><span data-ic="chev_down" data-sz="26"></span></button>
     <div class="grow" style="min-width:0">
       <div id="pTopTitle" style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
       <div id="pTopMeta" style="font-size:12px;color:#c2c2d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
     </div>
-    <button class="p-icon" id="pFsBtn" onclick="toggleVideoFullscreen()" title="Fullscreen">⛶</button>
-    <button class="p-icon" id="pPipBtn" onclick="togglePip()" title="PiP">⧉</button>
-    <button class="p-icon" onclick="revealCurrentItem()" title="Show in folder">📁</button>
-    <button class="p-icon" onclick="openCurrentExternal()" title="External player">↗</button>
-    <button class="p-icon" id="pLyricsBtn" onclick="toggleDrawer('lyrics')" title="Lyrics">📝</button>
-    <button class="p-icon" id="pEqBtn" onclick="toggleDrawer('eq')" title="Equalizer">🎛</button>
-    <button class="p-icon" id="pSleepBtn" onclick="openSleepMenu(event)" title="Sleep timer">🌙</button>
-    <button class="p-icon" id="pQueueBtn" onclick="toggleDrawer('queue')" title="Queue">☰</button>
+    <button class="p-icon" id="pFsBtn" onclick="toggleVideoFullscreen()" title="Fullscreen"><span data-ic="fullscreen" data-sz="21"></span></button>
+    <button class="p-icon" id="pPipBtn" onclick="togglePip()" title="PiP"><span data-ic="pip" data-sz="20"></span></button>
+    <button class="p-icon" onclick="revealCurrentItem()" title="Show in folder"><span data-ic="folder" data-sz="20"></span></button>
+    <button class="p-icon" onclick="openCurrentExternal()" title="External player"><span data-ic="open_ext" data-sz="20"></span></button>
+    <button class="p-icon" id="pLyricsBtn" onclick="toggleDrawer('lyrics')" title="Lyrics"><span data-ic="lyrics" data-sz="21"></span></button>
+    <button class="p-icon" id="pEqBtn" onclick="toggleDrawer('eq')" title="Equalizer"><span data-ic="eq" data-sz="21"></span></button>
+    <button class="p-icon" id="pSleepBtn" onclick="openSleepMenu(event)" title="Sleep timer"><span data-ic="moon" data-sz="20"></span></button>
+    <button class="p-icon" id="pQueueBtn" onclick="toggleDrawer('queue')" title="Queue"><span data-ic="queue" data-sz="21"></span></button>
   </div>
 
   <!-- Audio Center Artwork Zone -->
   <div class="player-center" id="audioCenter" onclick="togglePlayPause()">
-    <div class="player-art" id="pArtBox">🎵</div>
+    <div class="player-art" id="pArtBox"></div>
     <div class="player-track-title" id="pBigTitle"></div>
     <div class="player-track-artist" id="pBigArtist"></div>
   </div>
@@ -681,13 +715,13 @@ select.inp{cursor:pointer}
   <div class="player-drawer" id="playerDrawer">
     <div class="row-between">
       <strong id="drawerTitle" style="font-size:15px"></strong>
-      <button class="p-icon" style="width:28px;height:28px;font-size:13px" onclick="closeDrawer()">✕</button>
+      <button class="p-icon" style="width:30px;height:30px" onclick="closeDrawer()"><span data-ic="close" data-sz="18"></span></button>
     </div>
     <div class="drawer-scroll" id="drawerBody"></div>
   </div>
 
   <div class="player-hud-bottom">
-    <div style="display:flex;flex-direction:column;gap:4px">
+    <div style="display:flex;flex-direction:column;gap:5px">
       <input type="range" class="sleek-range" id="pSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
       <div class="row-between" style="font-size:12px;color:#d0d0de">
         <span id="pCur">0:00</span>
@@ -696,24 +730,25 @@ select.inp{cursor:pointer}
     </div>
 
     <div class="player-primary-row">
-      <button class="p-icon" style="font-size:22px" onclick="stepQueue(-1)">⏮</button>
-      <button class="p-icon" style="font-size:18px" onclick="seekBy(-10)">↺10</button>
-      <button class="p-big-play" id="pPlayBtn" onclick="togglePlayPause()">▶</button>
-      <button class="p-icon" style="font-size:18px" onclick="seekBy(10)">↻10</button>
-      <button class="p-icon" style="font-size:22px" onclick="stepQueue(1)">⏭</button>
+      <button class="p-icon lg" onclick="stepQueue(-1)" title="Previous"><span data-ic="prev" data-sz="32"></span></button>
+      <button class="p-icon lg" onclick="seekBy(-10)" title="-10s"><span data-ic="replay10" data-sz="30"></span></button>
+      <button class="p-big-play" id="pPlayBtn" onclick="togglePlayPause()"></button>
+      <button class="p-icon lg" onclick="seekBy(10)" title="+10s"><span data-ic="forward10" data-sz="30"></span></button>
+      <button class="p-icon lg" onclick="stepQueue(1)" title="Next"><span data-ic="next" data-sz="32"></span></button>
     </div>
 
     <div class="player-sec-row">
-      <button class="p-icon" id="pShuffleBtn" onclick="toggleShuffle()" title="Shuffle">🔀</button>
-      <button class="p-icon" id="pRepeatBtn" onclick="cycleRepeat()" title="Repeat">🔁</button>
+      <button class="p-icon" id="pShuffleBtn" onclick="toggleShuffle()" title="Shuffle"><span data-ic="shuffle" data-sz="20"></span></button>
+      <button class="p-icon" id="pRepeatBtn" onclick="cycleRepeat()" title="Repeat"></button>
       <button class="p-pill" id="pSpeedBtn" onclick="cycleSpeed()">1x</button>
-      <button class="p-pill hidden" id="pCcBtn" onclick="toggleSubs()">CC</button>
+      <button class="p-pill hidden" id="pCcBtn" onclick="toggleSubs()"><span data-ic="cc" data-sz="18"></span></button>
       <button class="p-pill active" id="pAutoNextBtn" onclick="toggleAutoNext()">Автодалі</button>
     </div>
 
     <div class="player-vol-row">
-      <button class="p-icon" style="width:30px;height:30px;font-size:15px" id="pMuteBtn" onclick="toggleMute()">🔊</button>
-      <input type="range" class="sleek-range slim" id="pVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
+      <button class="p-icon" style="width:32px;height:32px" id="pMuteBtn" onclick="toggleMute()"></button>
+      <input type="range" class="sleek-range slim grow" id="pVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
+      <button class="p-icon" style="width:32px;height:32px" onclick="setVolume(volume+0.05)" title="Volume up"><span data-ic="vol_up" data-sz="19"></span></button>
       <span id="pVolPct" style="font-size:12px;color:#b8b8c8;width:36px;text-align:right">85%</span>
     </div>
   </div>
@@ -767,6 +802,85 @@ const EQ_FREQS = [60, 230, 910, 3600, 14000];
 const audioEl = document.getElementById("audioEl");
 const videoEl = document.getElementById("videoEl");
 
+const SVG_ICONS = {
+  download: '<path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+  library: '<rect x="3" y="4" width="14" height="14" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/><polygon points="9 8 14 11 9 14" fill="currentColor" stroke="none"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  coffee: '<path d="M18 8h1a4 4 0 0 1 0 8h-1"/><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"/><line x1="6" y1="2" x2="6" y2="5"/><line x1="10" y1="2" x2="10" y2="5"/><line x1="14" y1="2" x2="14" y2="5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>',
+  paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  videocam: '<rect x="2" y="6" width="14" height="12" rx="2"/><polygon points="22 8 16 12 22 16 22 8"/>',
+  music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" fill="currentColor" stroke="none"/>',
+  heart_off: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+  folder: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  folder_add: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/>',
+  open_ext: '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+  play: '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/>',
+  prev: '<rect x="4" y="5" width="2.5" height="14" rx="1" fill="currentColor" stroke="none"/><polygon points="20 5 9 12 20 19 20 5" fill="currentColor" stroke="none"/>',
+  next: '<polygon points="4 5 15 12 4 19 4 5" fill="currentColor" stroke="none"/><rect x="17.5" y="5" width="2.5" height="14" rx="1" fill="currentColor" stroke="none"/>',
+  replay10: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><polyline points="3 3 3 8 8 8"/><text x="12" y="15.2" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none" font-family="Segoe UI,sans-serif">10</text>',
+  forward10: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><polyline points="21 3 21 8 16 8"/><text x="12" y="15.2" text-anchor="middle" font-size="7.4" font-weight="700" fill="currentColor" stroke="none" font-family="Segoe UI,sans-serif">10</text>',
+  shuffle: '<polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/>',
+  repeat: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  repeat_one: '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/><text x="12" y="14.5" text-anchor="middle" font-size="8" font-weight="800" fill="currentColor" stroke="none" font-family="Segoe UI,sans-serif">1</text>',
+  vol_up: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/>',
+  vol_down: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>',
+  vol_off: '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" stroke="none"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>',
+  lyrics: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="13" y2="12"/>',
+  eq: '<rect x="4" y="10" width="3.5" height="10" rx="1" fill="currentColor" stroke="none"/><rect x="10.25" y="4" width="3.5" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="16.5" y="8" width="3.5" height="12" rx="1" fill="currentColor" stroke="none"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="currentColor" stroke="none"/>',
+  queue: '<line x1="3" y1="6" x2="15" y2="6"/><line x1="3" y1="11" x2="15" y2="11"/><line x1="3" y1="16" x2="11" y2="16"/><path d="M18 17V9l4-1"/><circle cx="16.5" cy="17.5" r="2"/>',
+  fullscreen: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
+  pip: '<rect x="2" y="4" width="20" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor" stroke="none"/>',
+  expand: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>',
+  chev_down: '<polyline points="6 9 12 15 18 9"/>',
+  chev_up: '<polyline points="18 15 12 9 6 15"/>',
+  arrow_back: '<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>',
+  arrow_up: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+  arrow_down: '<line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/>',
+  close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  more: '<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>',
+  add: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+  checklist: '<polyline points="3 7 5 9 8 5"/><line x1="11" y1="7" x2="21" y2="7"/><polyline points="3 17 5 19 8 15"/><line x1="11" y1="17" x2="21" y2="17"/>',
+  cb_on: '<rect x="3" y="3" width="18" height="18" rx="4" fill="currentColor" stroke="none"/><polyline points="7 12.5 10.5 16 17 9" stroke="#fff" stroke-width="2.4"/>',
+  cb_off: '<rect x="3" y="3" width="18" height="18" rx="4"/>',
+  lay_compact: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="21" y2="18"/>',
+  lay_normal: '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/>',
+  lay_grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>',
+  delete: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+  pl_add: '<line x1="3" y1="6" x2="15" y2="6"/><line x1="3" y1="11" x2="15" y2="11"/><line x1="3" y1="16" x2="11" y2="16"/><line x1="18" y1="13" x2="18" y2="21"/><line x1="14" y1="17" x2="22" y2="17"/>',
+  play_next: '<polygon points="4 6 11 11 4 16 4 6" fill="currentColor" stroke="none"/><line x1="14" y1="8" x2="21" y2="8"/><line x1="14" y1="13" x2="21" y2="13"/><line x1="4" y1="19" x2="21" y2="19"/>',
+  pc: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+  qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="3" height="3" fill="currentColor" stroke="none"/><rect x="18" y="18" width="3" height="3" fill="currentColor" stroke="none"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" stroke="none"/><polyline points="21 15 16 10 5 21"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/>',
+  update: '<path d="M12 3v12m0 0-4-4m4 4 4-4"/><rect x="4" y="17" width="16" height="4" rx="1.5"/>',
+  cc: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 10a2 2 0 1 0 0 4"/><path d="M16 10a2 2 0 1 0 0 4"/>',
+  check: '<polyline points="20 6 9 17 4 12"/>',
+};
+function ic(name, sz=18){
+  const p = SVG_ICONS[name] || "";
+  return `<svg class="ic" width="${sz}" height="${sz}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+}
+function hydrateIcons(root=document){
+  root.querySelectorAll("[data-ic]").forEach(el=>{
+    el.innerHTML = ic(el.dataset.ic, Number(el.dataset.sz||18));
+  });
+}
+function cleanLbl(s){
+  return String(s??"").trim().replace(/^[☕↓■▶🎵🎬📁↗📱+\s]+/u, "").trim();
+}
+function setRangeFill(el, pct){
+  if(!el) return;
+  const clamped = Math.max(0, Math.min(100, Number(pct)||0));
+  el.style.setProperty("--val", clamped.toFixed(2) + "%");
+}
+let volSaveTimer = null, eqSaveTimer = null;
+
 function t(k, vars){
   let s = (STR && STR[k]) || k;
   if(vars) for(const [a,b] of Object.entries(vars)) s = s.replaceAll(`{${a}}`, String(b));
@@ -816,9 +930,11 @@ function applyTheme(pal){
   r.setProperty("--err", pal.err);
   r.setProperty("--input", pal.mode==="light" ? "#eef0f5" : (pal.id==="amoled" ? "#0a0a0e" : "#16161c"));
   r.setProperty("--nav", pal.mode==="light" ? "#ffffff" : (pal.id==="amoled" ? "#050507" : "#111116"));
+  r.setProperty("--track", pal.mode==="light" ? "rgba(0,0,0,.16)" : "rgba(255,255,255,.20)");
 }
 
 async function init(){
+  hydrateIcons();
   S = await api("/api/state");
   STR = S.strings;
   applyTheme(S.theme);
@@ -888,11 +1004,11 @@ function connectSSE(){
 function renderStaticText(){
   document.getElementById("lblTabDl").textContent = t("tab_download");
   updateLibTabCount(S.library_count);
-  document.getElementById("hdrKofiBtn").textContent = t("support");
+  document.getElementById("hdrKofiTxt").textContent = cleanLbl(t("support"));
   document.getElementById("urlInput").placeholder = t("url_placeholder");
   document.getElementById("lblWhat").textContent = t("what");
-  document.getElementById("modeVideoBtn").textContent = `🎬 ${t("mode_video")}`;
-  document.getElementById("modeAudioBtn").textContent = `🎵 ${t("mode_audio")}`;
+  document.getElementById("lblModeVideo").textContent = cleanLbl(t("mode_video"));
+  document.getElementById("lblModeAudio").textContent = cleanLbl(t("mode_audio"));
   document.getElementById("lblFormat").textContent = t("format");
   document.getElementById("lblQuality").textContent = t("quality");
   document.getElementById("lblMoreOpts").textContent = t("more_options");
@@ -908,8 +1024,9 @@ function renderStaticText(){
   document.getElementById("setHdrTitle").textContent = t("settings");
   document.getElementById("libSearchInput").placeholder = t("lib_search");
   document.getElementById("btnSelectAll").textContent = t("select_all");
-  document.getElementById("btnLibAdd").textContent = `${t("lib_add_menu")} ▾`;
-  document.getElementById("donePlayBtn").textContent = `▶ ${t("play_now")}`;
+  document.getElementById("lblLibAdd").textContent = cleanLbl(t("lib_add_menu"));
+  document.getElementById("donePlayTxt").textContent = cleanLbl(t("play_now"));
+  document.getElementById("cancelDlTxt").textContent = cleanLbl(t("stop"));
   document.getElementById("pAutoNextBtn").textContent = t("player_autonext");
 
   const sortSel = document.getElementById("libSortSel");
@@ -1003,12 +1120,12 @@ function renderPreview(p){
   const title = document.getElementById("prevTitle");
   const meta = document.getElementById("prevMeta");
   if(!p){
-    thumb.innerHTML = "🎬"; plat.innerHTML = "";
+    thumb.innerHTML = ic(dlMode==="audio" ? "music" : "videocam", 26); plat.innerHTML = "";
     title.textContent = t("preview_title");
     meta.textContent = t("preview_meta");
     return;
   }
-  thumb.innerHTML = p.thumb ? `<img src="${esc(p.thumb)}">` : (p.loading ? "⏳" : "🎬");
+  thumb.innerHTML = p.thumb ? `<img src="${esc(p.thumb)}">` : ic(p.loading ? "refresh" : "videocam", 26);
   plat.innerHTML = p.platform ? `<span class="plat-badge" style="background:${esc(p.platform.color||'#e5383b')}">${esc(p.platform.label)}</span>` : "";
   title.textContent = p.title || "";
   meta.textContent = p.meta || "";
@@ -1019,6 +1136,7 @@ function setMode(m){
   dlFmt = m==="video" ? (S.settings.vformat||"MP4") : (S.settings.aformat||"MP3");
   dlQual = m==="video" ? String(S.settings.vquality||"best") : String(S.settings.aquality||"best");
   renderDownloadOptions();
+  if(!S.preview) renderPreview(null);
 }
 function renderDownloadOptions(){
   document.getElementById("modeVideoBtn").classList.toggle("active", dlMode==="video");
@@ -1040,7 +1158,7 @@ function toggleDlOpt(k){ dlOpts[k] = !dlOpts[k]; renderDownloadOptions(); }
 function toggleMoreOpts(){
   moreOpen = !moreOpen;
   document.getElementById("moreOptsBox").classList.toggle("hidden", !moreOpen);
-  document.getElementById("moreChevron").textContent = moreOpen ? "▴" : "▾";
+  document.getElementById("moreChevron").innerHTML = ic(moreOpen ? "chev_up" : "chev_down", 18);
 }
 async function pickDownloadFolder(){
   const r = await api("/api/folder/pick", {});
@@ -1079,7 +1197,7 @@ async function cancelDownload(){ await api("/api/download/cancel", {}); }
 
 function renderDownloadState(d){
   S.download = d;
-  document.getElementById("dlBtn").textContent = d.busy ? t("add_to_queue") : t("download");
+  document.getElementById("dlBtnTxt").textContent = cleanLbl(d.busy ? t("add_to_queue") : t("download"));
   document.getElementById("cancelDlBtn").classList.toggle("hidden", !d.busy);
   document.getElementById("dlProgWrap").classList.toggle("hidden", !d.busy);
   document.getElementById("dlProgFill").style.width = `${Math.round((d.progress||0)*100)}%`;
@@ -1093,15 +1211,15 @@ function renderDownloadState(d){
     qCard.innerHTML = `
       <div class="row-between">
         <strong style="font-size:13px">${esc(t("queue_title",{n:d.queue.length}))}</strong>
-        <button class="btn-outline" style="padding:4px 10px;font-size:11.5px" onclick="api('/api/download/queue',{action:'clear'})">${esc(t("queue_clear"))}</button>
+        <button class="btn-outline" style="height:28px;padding:0 10px;font-size:11.5px" onclick="api('/api/download/queue',{action:'clear'})">${esc(t("queue_clear"))}</button>
       </div>
       ${d.queue.map(q=>`
         <div class="row-between" style="background:var(--input);padding:6px 10px;border-radius:9px">
           <span class="grow" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(q.label)}</span>
           <div class="row">
-            <button class="icon-btn sm" onclick="api('/api/download/queue',{action:'move',id:${q.id},delta:-1})">↑</button>
-            <button class="icon-btn sm" onclick="api('/api/download/queue',{action:'move',id:${q.id},delta:1})">↓</button>
-            <button class="icon-btn sm" style="color:var(--err)" onclick="api('/api/download/queue',{action:'remove',id:${q.id}})">✕</button>
+            <button class="icon-btn sm" onclick="api('/api/download/queue',{action:'move',id:${q.id},delta:-1})">${ic("arrow_up",15)}</button>
+            <button class="icon-btn sm" onclick="api('/api/download/queue',{action:'move',id:${q.id},delta:1})">${ic("arrow_down",15)}</button>
+            <button class="icon-btn sm" style="color:var(--err)" onclick="api('/api/download/queue',{action:'remove',id:${q.id}})">${ic("close",15)}</button>
           </div>
         </div>
       `).join("")}
@@ -1143,8 +1261,11 @@ async function installTools(){ await api("/api/tools/install", {}); }
 function renderLibFilterPills(){
   const pills = [["all","lib_all"],["video","lib_video"],["audio","lib_audio"],["favorites","lib_favorites"],["playlists","lib_playlists"]];
   document.getElementById("libFilterPills").innerHTML = pills.map(([k,tk])=>{
-    const lbl = k==="favorites" ? "❤️" : t(tk);
-    return `<button class="chip ${libFilter===k?"active":""}" onclick="setLibFilter('${k}')">${esc(lbl)}</button>`;
+    const act = libFilter===k;
+    if(k==="favorites"){
+      return `<button class="lib-chip sq ${act?"active":""}" onclick="setLibFilter('${k}')" title="${esc(t(tk))}" style="color:${act?"#fff":"var(--accent)"}">${ic("heart",16)}</button>`;
+    }
+    return `<button class="lib-chip ${act?"active":""}" onclick="setLibFilter('${k}')">${esc(t(tk))}</button>`;
   }).join("");
 }
 function setLibFilter(f){
@@ -1258,20 +1379,20 @@ function renderPlaylistsHeader(){
     ? `<div class="collage">${thumbs.map(x=>`<img src="/thumb/${x.id}?v=${thumbNonce}">`).join("")}</div>`
     : thumbs.length>0
     ? `<div class="collage single"><img src="/thumb/${thumbs[0].id}?v=${thumbNonce}"></div>`
-    : `<div class="collage single" style="font-size:24px;color:var(--accent)">♫</div>`;
+    : `<div class="collage single" style="color:var(--accent)">${ic("queue",28)}</div>`;
   banner.innerHTML = `
     ${colHtml}
     <div class="grow">
       <div class="row-between">
         <strong style="font-size:15px">${esc(pl.name)}</strong>
         <div class="row">
-          <button class="icon-btn sm" onclick="openRenamePlaylistModal('${pl.id}')" title="Rename">✎</button>
-          <button class="icon-btn sm" style="color:var(--err)" onclick="deletePlaylist('${pl.id}')" title="Delete">🗑</button>
+          <button class="icon-btn sm" onclick="openRenamePlaylistModal('${pl.id}')" title="Rename">${ic("edit",16)}</button>
+          <button class="icon-btn sm" style="color:var(--err)" onclick="deletePlaylist('${pl.id}')" title="Delete">${ic("delete",16)}</button>
         </div>
       </div>
       <div class="row" style="margin-top:8px">
-        <button class="pill-accent" onclick="playCurrentList(false)">▶ ${esc(t("pl_play_all"))}</button>
-        <button class="btn-outline" style="padding:5px 11px;font-size:12px" onclick="playCurrentList(true)">🔀 ${esc(t("pl_shuffle"))}</button>
+        <button class="pill-accent" onclick="playCurrentList(false)">${ic("play",16)}<span>${esc(t("pl_play_all"))}</span></button>
+        <button class="btn-outline" onclick="playCurrentList(true)">${ic("shuffle",15)}<span>${esc(t("pl_shuffle"))}</span></button>
       </div>
     </div>
   `;
@@ -1280,18 +1401,18 @@ function renderPlaylistsHeader(){
 function renderLibItems(){
   const wrap = document.getElementById("libItemsWrap");
   const layout = S.settings.lib_layout || "normal";
-  document.getElementById("btnCycleLayout").textContent = layout==="compact" ? "≡" : (layout==="grid" ? "⊞" : "☰");
+  document.getElementById("btnCycleLayout").innerHTML = ic(layout==="compact" ? "lay_compact" : (layout==="grid" ? "lay_grid" : "lay_normal"), 18);
 
   if(!libItems.length){
     wrap.innerHTML = `
       <div class="card" style="align-items:center;text-align:center;padding:38px 20px">
-        <div style="font-size:38px">🎵</div>
+        <div style="color:var(--muted)">${ic("library",44)}</div>
         <strong style="font-size:16px">${esc(S.library_count===0 ? t("lib_empty_title") : t("lib_no_match"))}</strong>
         ${S.library_count===0 ? `
           <div class="muted" style="font-size:13px">${esc(t("lib_empty_sub"))}</div>
           <div class="row" style="margin-top:8px">
-            <button class="pill-accent" onclick="api('/api/library/scan_pc',{})">${esc(t("lib_scan_device"))}</button>
-            <button class="btn-outline" onclick="api('/api/library/pick_files',{})">${esc(t("lib_add_files"))}</button>
+            <button class="pill-accent" onclick="api('/api/library/scan_pc',{})">${ic("pc",16)}<span>${esc(t("lib_scan_device"))}</span></button>
+            <button class="btn-outline" onclick="api('/api/library/pick_files',{})">${ic("music",16)}<span>${esc(t("lib_add_files"))}</span></button>
           </div>
         ` : ""}
       </div>
@@ -1308,17 +1429,17 @@ function renderLibItems(){
       return `
         <div class="grid-card ${isCur?"playing":""}" onclick="${selectionMode?`toggleSelectItem('${it.id}')`:`playById('${it.id}')`}">
           <div class="grid-thumb">
-            ${it.has_thumb ? `<img src="/thumb/${it.id}?v=${thumbNonce}">` : `<span style="font-size:28px">${it.kind==="audio"?"🎵":"🎬"}</span>`}
+            ${it.has_thumb ? `<img src="/thumb/${it.id}?v=${thumbNonce}">` : `<span style="color:var(--muted)">${ic(it.kind==="audio"?"music":"videocam",30)}</span>`}
             ${it.duration ? `<span class="dur-badge">${fmtTime(it.duration)}</span>` : ""}
             ${pct ? `<div class="resume-bar"><i style="width:${pct}%"></i></div>` : ""}
           </div>
           <div class="grid-body">
-            ${selectionMode ? `<span style="font-size:15px">${sel?"☑":"☐"}</span>` : ""}
+            ${selectionMode ? `<span style="color:${sel?"var(--accent)":"var(--muted)"}">${ic(sel?"cb_on":"cb_off",18)}</span>` : ""}
             <div class="track-info">
               <div class="track-title">${esc(it.title)}</div>
               <div class="track-sub">${esc([it.channel,it.ext].filter(Boolean).join(" · "))}</div>
             </div>
-            ${!selectionMode ? `<button class="icon-btn sm" onclick="event.stopPropagation();openItemMenu(event,'${it.id}')">⋮</button>` : ""}
+            ${!selectionMode ? `<button class="icon-btn sm" onclick="event.stopPropagation();openItemMenu(event,'${it.id}')">${ic("more",17)}</button>` : ""}
           </div>
         </div>
       `;
@@ -1341,9 +1462,9 @@ function renderLibItems(){
            ondrop="onRowDrop(event,'${it.id}')"
            ondragend="onRowDragEnd()"
            onclick="${selectionMode?`toggleSelectItem('${it.id}')`:`playById('${it.id}')`}">
-        ${selectionMode ? `<span style="font-size:16px;color:${sel?"var(--accent)":"var(--muted)"}">${sel?"☑":"☐"}</span>` : ""}
+        ${selectionMode ? `<span style="color:${sel?"var(--accent)":"var(--muted)"}">${ic(sel?"cb_on":"cb_off",19)}</span>` : ""}
         <div class="track-thumb ${it.kind==="audio"?"square":""}">
-          ${it.has_thumb ? `<img src="/thumb/${it.id}?v=${thumbNonce}">` : `<span>${it.kind==="audio"?"🎵":"🎬"}</span>`}
+          ${it.has_thumb ? `<img src="/thumb/${it.id}?v=${thumbNonce}">` : `<span>${ic(it.kind==="audio"?"music":"videocam",20)}</span>`}
           ${!compact && it.duration ? `<span class="dur-badge">${fmtTime(it.duration)}</span>` : ""}
           ${pct ? `<div class="resume-bar"><i style="width:${pct}%"></i></div>` : ""}
         </div>
@@ -1352,9 +1473,9 @@ function renderLibItems(){
           <div class="track-sub" style="${!it.exists?"color:var(--err)":""}">${esc(sub)}</div>
         </div>
         ${!selectionMode && it.exists ? `
-          <button class="play-sq" onclick="event.stopPropagation();playById('${it.id}')">${isCur && playing ? "❚❚" : "▶"}</button>
-          <button class="icon-btn sm" onclick="event.stopPropagation();openItemMenu(event,'${it.id}')">⋮</button>
-        ` : (!selectionMode ? `<button class="icon-btn sm" onclick="event.stopPropagation();openDeleteModal('${it.id}')">🗑</button>` : "")}
+          <button class="play-sq" onclick="event.stopPropagation();playById('${it.id}')">${ic(isCur && playing ? "pause" : "play", 17)}</button>
+          <button class="icon-btn sm" onclick="event.stopPropagation();openItemMenu(event,'${it.id}')">${ic("more",17)}</button>
+        ` : (!selectionMode ? `<button class="icon-btn sm" onclick="event.stopPropagation();openDeleteModal('${it.id}')">${ic("delete",17)}</button>` : "")}
       </div>
     `;
   }).join("")}</div>`;
@@ -1381,9 +1502,9 @@ function onRowDragEnd(){ dragFromId = null; document.querySelectorAll(".dragging
 
 function openAddMenu(e){
   showCtxMenu(e, [
-    {lbl:`🎵 ${t("lib_add_files")}`, fn:()=>api("/api/library/pick_files",{})},
-    {lbl:`📁 ${t("lib_add_folder")}`, fn:()=>api("/api/library/pick_folder",{})},
-    {lbl:`💻 ${t("lib_scan_device")}`, fn:()=>api("/api/library/scan_pc",{})},
+    {icon:"music", lbl:t("lib_add_files"), fn:()=>api("/api/library/pick_files",{})},
+    {icon:"folder_add", lbl:t("lib_add_folder"), fn:()=>api("/api/library/pick_folder",{})},
+    {icon:"pc", lbl:t("lib_scan_device"), fn:()=>api("/api/library/scan_pc",{})},
   ]);
 }
 async function refreshLibrary(){ await api("/api/library/refresh",{}); }
@@ -1392,37 +1513,37 @@ function openItemMenu(e, id){
   const it = libItems.find(x=>x.id===id);
   if(!it) return;
   const rows = [
-    {lbl:`⏭ ${t("play_next")}`, fn:()=>queueInsert(it, true)},
-    {lbl:`➕ ${t("add_to_queue_player")}`, fn:()=>queueInsert(it, false)},
+    {icon:"play_next", lbl:t("play_next"), fn:()=>queueInsert(it, true)},
+    {icon:"pl_add", lbl:t("add_to_queue_player"), fn:()=>queueInsert(it, false)},
     {sep:true},
-    {lbl:`${it.favorite?"💔":"❤️"} ${t("fav_toggle")}`, fn:async()=>{ await api("/api/library/favorite",{id}); loadLibrary(); }},
+    {icon:it.favorite?"heart":"heart_off", lbl:t("fav_toggle"), fn:async()=>{ await api("/api/library/favorite",{id}); loadLibrary(); }},
     ...S.playlists.map(pl=>{
       const has = (pl.item_ids||[]).includes(id);
-      return {lbl:`${has?"✓":"＋"} ${pl.name}`, fn:async()=>{ await api("/api/playlists",{action:"toggle",id:pl.id,item_id:id}); loadLibrary(); }};
+      return {icon:has?"check":"add", lbl:pl.name, fn:async()=>{ await api("/api/playlists",{action:"toggle",id:pl.id,item_id:id}); loadLibrary(); }};
     }),
-    {lbl:`＋ ${t("pl_new")}`, fn:()=>openNewPlaylistModal(id)},
+    {icon:"add", lbl:cleanLbl(t("pl_new")), fn:()=>openNewPlaylistModal(id)},
     {sep:true},
-    {lbl:`✎ ${t("edit_tags")}`, fn:()=>openEditTagsModal(it)},
-    {lbl:`📁 ${t("show_in_folder")}`, fn:()=>api("/api/library/reveal",{id})},
-    {lbl:`↗ ${t("open_ext")}`, fn:()=>api("/api/library/open_ext",{id})},
+    {icon:"edit", lbl:t("edit_tags"), fn:()=>openEditTagsModal(it)},
+    {icon:"folder", lbl:t("show_in_folder"), fn:()=>api("/api/library/reveal",{id})},
+    {icon:"open_ext", lbl:t("open_ext"), fn:()=>api("/api/library/open_ext",{id})},
     {sep:true},
-    {lbl:`🗑 ${t("menu_delete")}`, danger:true, fn:()=>openDeleteModal(id)},
+    {icon:"delete", lbl:t("menu_delete"), danger:true, fn:()=>openDeleteModal(id)},
   ];
   showCtxMenu(e, rows);
 }
 
 function openBatchPlaylistMenu(e){
   if(!S.playlists.length){ openNewPlaylistModal(); return; }
-  showCtxMenu(e, S.playlists.map(pl=>({lbl:pl.name, fn:()=>batchAction("playlist",{playlist_id:pl.id})})));
+  showCtxMenu(e, S.playlists.map(pl=>({icon:"queue", lbl:pl.name, fn:()=>batchAction("playlist",{playlist_id:pl.id})})));
 }
 
 function openNewPlaylistModal(attachId=null){
   openModal(`
     <h3>${esc(t("lib_playlists"))}</h3>
-    <input class="inp" id="newPlName" placeholder="${esc(t("tag_title"))}">
+    <input class="inp" id="newPlName" placeholder="${esc(t("tag_title"))}" onkeydown="if(event.key==='Enter')confirmNewPl('${attachId||""}')">
     <div class="row" style="justify-content:flex-end">
       <button class="btn-outline" onclick="closeModal()">${esc(t("del_cancel"))}</button>
-      <button class="btn-primary" style="padding:8px 16px;font-size:13px" onclick="confirmNewPl('${attachId||""}')">OK</button>
+      <button class="btn-primary" style="height:36px;padding:0 16px;font-size:13px" onclick="confirmNewPl('${attachId||""}')">OK</button>
     </div>
   `);
   setTimeout(()=>document.getElementById("newPlName").focus(), 40);
@@ -1438,12 +1559,13 @@ function openRenamePlaylistModal(id){
   const cur = pl ? pl.name : "";
   openModal(`
     <h3>${esc(t("pl_rename"))}</h3>
-    <input class="inp" id="renPlName" value="${esc(cur)}">
+    <input class="inp" id="renPlName" value="${esc(cur)}" onkeydown="if(event.key==='Enter')confirmRenPl('${id}')">
     <div class="row" style="justify-content:flex-end">
       <button class="btn-outline" onclick="closeModal()">${esc(t("del_cancel"))}</button>
-      <button class="btn-primary" style="padding:8px 16px;font-size:13px" onclick="confirmRenPl('${id}')">OK</button>
+      <button class="btn-primary" style="height:36px;padding:0 16px;font-size:13px" onclick="confirmRenPl('${id}')">OK</button>
     </div>
   `);
+  setTimeout(()=>{ const el=document.getElementById("renPlName"); if(el){ el.focus(); el.select(); } }, 40);
 }
 async function confirmRenPl(id){
   const name = document.getElementById("renPlName").value.trim();
@@ -1465,7 +1587,7 @@ function openEditTagsModal(it){
     <div class="muted" style="font-size:12px">${esc(t("tag_artist"))}</div>
     <input class="inp" id="edArtist" value="${esc(it.channel||"")}">
     <div class="row">
-      <button class="btn-outline" id="edPickCovBtn">🖼 ${esc(t("tag_cover"))}</button>
+      <button class="btn-outline" id="edPickCovBtn">${ic("image",16)}<span>${esc(t("tag_cover"))}</span></button>
       <span class="muted" id="edCovLbl" style="font-size:11.5px"></span>
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:6px">
@@ -1717,10 +1839,14 @@ function stepQueue(delta, fromAuto=false){
 
 function onSeekInput(v){
   isSeeking = true;
+  const pct = Number(v)/10;
   const dur = getActiveDuration();
   const sec = (Number(v)/1000) * dur;
   document.getElementById("miniCur").textContent = fmtTime(sec);
   document.getElementById("pCur").textContent = fmtTime(sec);
+  const ms = document.getElementById("miniSeek"), ps = document.getElementById("pSeek");
+  ms.value = v; ps.value = v;
+  setRangeFill(ms, pct); setRangeFill(ps, pct);
 }
 function onSeekCommit(v){
   const dur = getActiveDuration();
@@ -1728,6 +1854,7 @@ function onSeekCommit(v){
   if(restoredNotStarted){ pendingRestoredPos = sec; }
   else if(dur>0){ activeMediaEl().currentTime = sec; }
   isSeeking = false;
+  updateSeekUI();
   saveCurrentPosNow();
 }
 function seekBy(d){
@@ -1748,17 +1875,22 @@ function setVolume(v){
   if(volume>0.01) lastNonZeroVol = volume;
   audioEl.volume = volume; videoEl.volume = volume;
   applyVolumeUI();
-  api("/api/settings",{volume});
+  clearTimeout(volSaveTimer);
+  volSaveTimer = setTimeout(()=>api("/api/settings",{volume}), 250);
 }
 function toggleMute(){ setVolume(volume>0.01 ? 0 : lastNonZeroVol); }
 function applyVolumeUI(){
   const pct = Math.round(volume*100);
-  const ico = volume<=0.01 ? "🔇" : (volume<0.5 ? "🔉" : "🔊");
-  document.getElementById("miniVolRange").value = pct;
-  document.getElementById("pVolRange").value = pct;
+  const icoName = volume<=0.01 ? "vol_off" : (volume<0.5 ? "vol_down" : "vol_up");
+  const mr = document.getElementById("miniVolRange"), pr = document.getElementById("pVolRange");
+  mr.value = pct; pr.value = pct;
+  setRangeFill(mr, pct); setRangeFill(pr, pct);
   document.getElementById("pVolPct").textContent = `${pct}%`;
-  document.getElementById("miniMuteBtn").textContent = ico;
-  document.getElementById("pMuteBtn").textContent = ico;
+  const mb = document.getElementById("miniMuteBtn"), pb = document.getElementById("pMuteBtn");
+  mb.innerHTML = ic(icoName, 17);
+  pb.innerHTML = ic(volume<=0.01 ? "vol_off" : "vol_down", 19);
+  pb.style.color = volume<=0.01 ? "var(--accent)" : "#d0d0dc";
+  mb.style.color = volume<=0.01 ? "var(--accent)" : "var(--muted)";
 }
 
 function toggleShuffle(){ S.settings.shuffle = !S.settings.shuffle; api("/api/settings",{shuffle:S.settings.shuffle}); updatePlayerUI(); }
@@ -1828,25 +1960,26 @@ function updatePlayerUI(){
   const thumbUrl = curItem.has_thumb ? `/thumb/${curItem.id}?v=${thumbNonce}` : "";
   const sub = [curItem.channel, curItem.ext, curItem.resolution].filter(Boolean).join(" · ");
 
-  document.getElementById("miniArt").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : "🎵";
+  document.getElementById("miniArt").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",20)}</span>`;
   document.getElementById("miniTitle").textContent = curItem.title;
   document.getElementById("miniSub").textContent = sub;
-  document.getElementById("miniPlayBtn").textContent = playing ? "❚❚" : "▶";
+  document.getElementById("miniPlayBtn").innerHTML = ic(playing ? "pause" : "play", 19);
 
   document.getElementById("videoWrap").classList.toggle("show", isVid);
   document.getElementById("audioCenter").classList.toggle("hidden", isVid);
+  document.getElementById("pBackBtn").innerHTML = ic(isVid ? "arrow_back" : "chev_down", isVid ? 22 : 26);
   document.getElementById("pFsBtn").classList.toggle("hidden", !isVid);
   document.getElementById("pPipBtn").classList.toggle("hidden", !isVid);
   document.getElementById("pTopTitle").textContent = curItem.title;
   document.getElementById("pTopMeta").textContent = sub;
   document.getElementById("pBigTitle").textContent = curItem.title;
   document.getElementById("pBigArtist").textContent = curItem.channel || "";
-  document.getElementById("pArtBox").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="font-size:64px">🎵</span>`;
-  document.getElementById("pPlayBtn").textContent = playing ? "❚❚" : "▶";
+  document.getElementById("pArtBox").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",72)}</span>`;
+  document.getElementById("pPlayBtn").innerHTML = ic(playing ? "pause" : "play", 32);
   document.getElementById("pShuffleBtn").classList.toggle("active", !!S.settings.shuffle);
   const rep = S.settings.repeat_mode || "off";
   document.getElementById("pRepeatBtn").classList.toggle("active", rep!=="off");
-  document.getElementById("pRepeatBtn").textContent = rep==="one" ? "🔂" : "🔁";
+  document.getElementById("pRepeatBtn").innerHTML = ic(rep==="one" ? "repeat_one" : "repeat", 20);
   document.getElementById("pSpeedBtn").textContent = playbackSpeed===1 ? "1x" : `${playbackSpeed}x`;
   document.getElementById("pAutoNextBtn").classList.toggle("active", S.settings.autonext!==false);
   document.getElementById("pSleepBtn").classList.toggle("active", sleepTimerEnd>0 || sleepEndTrack);
@@ -1862,12 +1995,14 @@ function updateSeekUI(){
   const pos = restoredNotStarted ? pendingRestoredPos : (activeMediaEl().currentTime || 0);
   const dur = getActiveDuration();
   const val = dur>0 ? Math.min(1000, Math.round(pos/dur*1000)) : 0;
+  const pct = val / 10;
   document.getElementById("miniCur").textContent = fmtTime(pos);
   document.getElementById("miniDur").textContent = fmtTime(dur);
-  document.getElementById("miniSeek").value = val;
+  const ms = document.getElementById("miniSeek"), ps = document.getElementById("pSeek");
+  ms.value = val; ps.value = val;
+  setRangeFill(ms, pct); setRangeFill(ps, pct);
   document.getElementById("pCur").textContent = fmtTime(pos);
   document.getElementById("pDur").textContent = fmtTime(dur);
-  document.getElementById("pSeek").value = val;
 }
 
 function saveCurrentPosNow(listenSec=0){
@@ -1991,7 +2126,7 @@ function renderDrawer(){
       const act = curItem && curItem.id===q.id;
       return `
         <div class="track-card compact ${act?"playing":""}" onclick="playItem(playerQueue.find(x=>x.id==='${q.id}'), true, playerQueue)">
-          <span style="color:${act?"var(--accent)":"#fff"}">${act && isActivePlaying() ? "❚❚" : "▶"}</span>
+          <span style="color:${act?"var(--accent)":"#fff"}">${ic(act && isActivePlaying() ? "pause" : "play", 18)}</span>
           <div class="track-info">
             <div class="track-title">${esc(q.title)}</div>
             <div class="track-sub">${esc([q.channel,q.duration?fmtTime(q.duration):"",q.ext].filter(Boolean).join(" · "))}</div>
@@ -2008,18 +2143,20 @@ function buildEqHtml(){
   const bb = Number(S.settings.bass_boost||0);
   const labels = ["60Hz","230Hz","910Hz","3.6k","14k"];
   return `
-    <div class="row">${presets.map(p=>`<button class="chip ${S.settings.eq_preset===p?"active":""}" style="padding:5px 10px;font-size:11.5px" onclick="selectEqPreset('${p}')">${esc(t("eq_"+p))}</button>`).join("")}</div>
-    ${bands.map((db,i)=>`
+    <div class="row">${presets.map(p=>`<button class="chip eq-preset-btn ${S.settings.eq_preset===p?"active":""}" data-eqp="${p}" style="height:30px;padding:0 10px;font-size:11.5px" onclick="selectEqPreset('${p}')">${esc(t("eq_"+p))}</button>`).join("")}</div>
+    ${bands.map((db,i)=>{
+      const pct = ((Number(db)+12)/24)*100;
+      return `
       <div class="row-nowrap" style="margin-top:4px">
         <span class="muted" style="width:42px;font-size:11.5px">${labels[i]}</span>
-        <input type="range" class="sleek-range slim grow" min="-12" max="12" value="${db}" oninput="setEqBand(${i},this.value)">
-        <span style="width:38px;text-align:right;font-size:11.5px">${db}dB</span>
-      </div>
-    `).join("")}
+        <input type="range" class="sleek-range slim grow" data-eq-band="${i}" style="--val:${pct.toFixed(1)}%" min="-12" max="12" value="${db}" oninput="setEqBand(${i},this.value,this)">
+        <span data-eq-val="${i}" style="width:38px;text-align:right;font-size:11.5px">${db}dB</span>
+      </div>`;
+    }).join("")}
     <div class="row-nowrap" style="margin-top:6px">
       <span style="width:74px;font-size:12px;font-weight:600">${esc(t("eq_bass_boost"))}</span>
-      <input type="range" class="sleek-range slim grow" min="0" max="100" value="${bb}" oninput="setBassBoost(this.value)">
-      <span style="width:38px;text-align:right;font-size:11.5px">${bb}%</span>
+      <input type="range" class="sleek-range slim grow" data-eq-bass style="--val:${bb}%" min="0" max="100" value="${bb}" oninput="setBassBoost(this.value,this)">
+      <span data-eq-bass-val style="width:38px;text-align:right;font-size:11.5px">${bb}%</span>
     </div>
   `;
 }
@@ -2031,21 +2168,27 @@ async function selectEqPreset(p){
   if(activeDrawer==="eq") renderDrawer();
   if(document.getElementById("settingsOverlay").classList.contains("open")) renderSettings();
 }
-async function setEqBand(i, val){
+function setEqBand(i, val, srcEl){
+  const n = Number(val);
   const bands = [...(S.settings.eq_bands||[0,0,0,0,0])];
-  bands[i] = Number(val);
+  bands[i] = n;
   S.settings.eq_preset = "custom"; S.settings.eq_bands = bands;
   applyEqToWebAudio();
-  api("/api/settings",{eq_preset:"custom", eq_bands:bands});
-  if(activeDrawer==="eq") renderDrawer();
-  if(document.getElementById("settingsOverlay").classList.contains("open")) renderSettings();
+  const pct = ((n+12)/24)*100;
+  document.querySelectorAll(`[data-eq-band="${i}"]`).forEach(el=>{ if(el!==srcEl) el.value = n; setRangeFill(el, pct); });
+  document.querySelectorAll(`[data-eq-val="${i}"]`).forEach(el=>{ el.textContent = `${n}dB`; });
+  document.querySelectorAll(".eq-preset-btn").forEach(b=>b.classList.remove("active"));
+  clearTimeout(eqSaveTimer);
+  eqSaveTimer = setTimeout(()=>api("/api/settings",{eq_preset:"custom", eq_bands:bands}), 250);
 }
-async function setBassBoost(v){
-  S.settings.bass_boost = Number(v);
+function setBassBoost(v, srcEl){
+  const n = Number(v);
+  S.settings.bass_boost = n;
   applyEqToWebAudio();
-  api("/api/settings",{bass_boost:S.settings.bass_boost});
-  if(activeDrawer==="eq") renderDrawer();
-  if(document.getElementById("settingsOverlay").classList.contains("open")) renderSettings();
+  document.querySelectorAll("[data-eq-bass]").forEach(el=>{ if(el!==srcEl) el.value = n; setRangeFill(el, n); });
+  document.querySelectorAll("[data-eq-bass-val]").forEach(el=>{ el.textContent = `${n}%`; });
+  clearTimeout(eqSaveTimer);
+  eqSaveTimer = setTimeout(()=>api("/api/settings",{bass_boost:n}), 250);
 }
 function openSleepMenu(e){
   showCtxMenu(e, [
@@ -2100,7 +2243,7 @@ function renderSettings(){
       <div class="row-between" style="margin-top:4px">
         <span>${esc(t("language_label"))}</span>
         <select class="inp inp-sm" style="width:200px" onchange="setSetting({lang:this.value})">
-          <option value="auto" ${(s.lang||"auto")==="auto"?"selected":""}>🌐 ${esc(t("lang_auto"))}</option>
+          <option value="auto" ${(s.lang||"auto")==="auto"?"selected":""}>${esc(t("lang_auto"))}</option>
           ${S.langs.map(l=>`<option value="${l.code}" ${s.lang===l.code?"selected":""}>${esc(l.name)}</option>`).join("")}
         </select>
       </div>
@@ -2132,8 +2275,8 @@ function renderSettings(){
           <select class="inp inp-sm" style="width:140px" onchange="setSetting({cookies_browser:this.value})">
             ${["none","chrome","edge","firefox","brave","opera"].map(b=>`<option value="${b}" ${(s.cookies_browser||"none")===b?"selected":""}>${b==="none"?esc(t("cookies_none")):b}</option>`).join("")}
           </select>
-          <button class="btn-outline" style="padding:6px 10px;font-size:12px" onclick="pickCookies()">${esc(t("cookies_file"))}</button>
-          ${s.cookies_file ? `<button class="btn-outline" style="padding:6px 10px;font-size:12px" onclick="clearCookies()">✕</button>` : ""}
+          <button class="btn-outline" style="height:34px;padding:0 10px;font-size:12px" onclick="pickCookies()">${esc(t("cookies_file"))}</button>
+          ${s.cookies_file ? `<button class="icon-btn" onclick="clearCookies()" title="Clear">${ic("close",16)}</button>` : ""}
         </div>
       </div>
 
@@ -2181,7 +2324,7 @@ function renderSettings(){
       <strong style="font-size:13.5px">${esc(t("wifi_transfer"))}</strong>
       <div class="muted" style="font-size:12px">${esc(t("wifi_hint"))}</div>
       <div class="row">
-        <button class="pill-accent" onclick="toggleWifiServer()">📱 ${esc(t(S.wifi.running?"wifi_stop":"wifi_start"))}</button>
+        <button class="pill-accent" onclick="toggleWifiServer()">${ic("qr",16)}<span>${esc(t(S.wifi.running?"wifi_stop":"wifi_start"))}</span></button>
         ${S.wifi.running ? `<span class="muted" style="font-size:12px">${esc(S.wifi.url)}</span>` : ""}
       </div>
       ${S.wifi.running ? `<img src="/qr?t=${Date.now()}" style="width:168px;height:168px;border-radius:12px;background:#fff;padding:6px">` : ""}
@@ -2219,7 +2362,7 @@ function renderSettings(){
           ${eng.app_update
             ? `<button class="pill-accent" onclick="openUpdateModal()">${esc(t("app_upd_install_btn",{v:eng.app_update.tag}))}</button>`
             : `<button class="btn-outline" style="padding:6px 11px;font-size:12px" onclick="api('/api/app/check_update',{})">${esc(t("app_upd_check_btn"))}</button>`}
-          <button class="pill-kofi" onclick="openExternalUrl(S.kofi_url)">${esc(t("support"))}</button>
+          <button class="pill-kofi" onclick="openExternalUrl(S.kofi_url)">${ic("coffee",15)}<span>${esc(cleanLbl(t("support")))}</span></button>
         </div>
       </div>
     </div>
@@ -2287,13 +2430,13 @@ function openSyncModal(){
         <div class="row-between" style="background:var(--input);padding:7px 10px;border-radius:9px">
           <span class="grow" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sp.title)}</span>
           <button class="chip" style="padding:3px 9px;font-size:11px" onclick="api('/api/sync',{action:'sync_now',id:'${sp.id}'})">${esc(t("sync_now"))}</button>
-          <button class="icon-btn sm" style="color:var(--err)" onclick="api('/api/sync',{action:'remove',id:'${sp.id}'}).then(r=>{S.synced_playlists=r.synced_playlists;openSyncModal();})">✕</button>
+          <button class="icon-btn sm" style="color:var(--err)" onclick="api('/api/sync',{action:'remove',id:'${sp.id}'}).then(r=>{S.synced_playlists=r.synced_playlists;openSyncModal();})">${ic("close",15)}</button>
         </div>
       `).join("") : `<div class="muted">${esc(t("sync_empty"))}</div>`}
     </div>
     <div class="row-nowrap">
-      <input class="inp inp-sm grow" id="syncNewUrl" placeholder="https://...">
-      <button class="btn-outline" onclick="addSyncPl()">+ Add</button>
+      <input class="inp inp-sm grow" id="syncNewUrl" placeholder="https://..." onkeydown="if(event.key==='Enter')addSyncPl()">
+      <button class="btn-outline" onclick="addSyncPl()">${ic("add",15)}<span>Add</span></button>
     </div>
     <div class="row" style="justify-content:flex-end">
       ${list.length ? `<button class="pill-accent" onclick="api('/api/sync',{action:'sync_all'});closeModal()">${esc(t("sync_all"))}</button>` : ""}
@@ -2322,7 +2465,7 @@ function renderUpdateModalBody(){
   const notes = (u.notes||"").split("\n").map(x=>x.replace(/^#+\s*/,"").trim()).filter(x=>x && !x.startsWith("|") && !x.startsWith("---")).slice(0,8).join("\n");
   box.innerHTML = `
     <div style="display:flex;flex-direction:column;gap:10px">
-      <h3>⬇ ${esc(t("app_upd_title",{v:u.tag}))}</h3>
+      <h3 style="display:flex;align-items:center;gap:8px">${ic("update",20)}<span>${esc(t("app_upd_title",{v:u.tag}))}</span></h3>
       <div class="muted" style="font-size:13px">${esc(t("app_upd_current",{cur:S.engine.app_version,new:u.tag}))}${u.exe_size?` · ${fmtSize(u.exe_size)}`:""}</div>
       ${notes && !d.downloading ? `<div style="background:var(--input);padding:10px;border-radius:10px;font-size:12px;color:var(--muted);white-space:pre-wrap;max-height:140px;overflow-y:auto">${esc(notes)}</div>` : ""}
       ${d.downloading ? `
@@ -2371,7 +2514,7 @@ function showCtxMenu(e, items){
     if(it.sep){ const d=document.createElement("div"); d.className="ctx-sep"; m.appendChild(d); return; }
     const b = document.createElement("button");
     b.className = "ctx-item" + (it.danger?" danger":"");
-    b.textContent = it.lbl;
+    b.innerHTML = `${it.icon ? `<span style="display:inline-flex;color:${it.danger?"var(--err)":"var(--muted)"}">${ic(it.icon,16)}</span>` : ""}<span>${esc(it.lbl)}</span>`;
     b.onclick = ()=>{ hideCtxMenu(); it.fn(); };
     m.appendChild(b);
   });
