@@ -35,7 +35,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.0.1"
+APP_VERSION = "3.0.2"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -1167,9 +1167,9 @@ class App(ctk.CTk):
         self.lib_stats_lbl.grid(row=0, column=0, sticky="w")
         self.lib_pl_box = ctk.CTkFrame(tb2, fg_color="transparent")
         self.lib_add_btn = ctk.CTkButton(
-            tb2, text=t("lib_add_folder"), width=88, height=28, corner_radius=8,
+            tb2, text=f"{t('lib_add_menu')} ▾", width=106, height=28, corner_radius=8,
             fg_color=CARD, hover_color=CARD2, text_color=TEXT, font=self._font(12),
-            command=self._lib_pick_and_scan,
+            command=self._show_lib_add_menu,
         )
         self.lib_add_btn.grid(row=0, column=2, padx=(6, 0))
         self.lib_ref_btn = ctk.CTkButton(
@@ -1586,6 +1586,66 @@ class App(ctk.CTk):
             command=dlg.destroy,
         ).pack(side="left", padx=5)
 
+    def _show_lib_add_menu(self):
+        m = tk.Menu(self, tearoff=0, bg=CARD, fg=TEXT, activebackground=ACCENT, activeforeground="#ffffff")
+        m.add_command(label=t("lib_add_files"), command=self._lib_pick_files)
+        m.add_command(label=t("lib_add_folder"), command=self._lib_pick_and_scan)
+        m.add_command(label=t("lib_scan_device"), command=self._lib_scan_device)
+        self._popup_menu(m)
+
+    def _lib_pick_files(self):
+        if self.lib_scanning:
+            return
+        files = filedialog.askopenfilenames(
+            initialdir=self.folder_var.get() or str(Path.home()),
+            filetypes=[
+                ("Media files", "*.mp3 *.m4a *.opus *.flac *.wav *.ogg *.aac *.mp4 *.mkv *.webm *.mov *.avi *.m4v"),
+                ("All files", "*.*"),
+            ],
+        )
+        if not files:
+            return
+        self.lib_scanning = True
+        self.lib_scan_cancel.clear()
+        self.lib_add_btn.configure(state="disabled")
+        self.lib_ref_btn.configure(state="disabled")
+        self.lib_scan_msg = t("lib_scanning", n=0)
+        self.lib_stats_lbl.configure(text=self.lib_scan_msg, text_color=WARN_COL)
+
+        def work():
+            def prog(added, _scanned):
+                self.msgs.put(("lib_scan_prog", added))
+            added = self.library.import_files(list(files), self.ffmpeg, on_progress=prog, cancel_event=self.lib_scan_cancel)
+            self.msgs.put(("lib_scan_done", added))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _lib_scan_device(self):
+        if self.lib_scanning:
+            return
+        home = Path.home()
+        targets = [str(p) for p in (home / "Music", home / "Videos", home / "Downloads") if p.is_dir()]
+        if not targets:
+            return
+        self.lib_scanning = True
+        self.lib_scan_cancel.clear()
+        self.lib_add_btn.configure(state="disabled")
+        self.lib_ref_btn.configure(state="disabled")
+        self.lib_scan_msg = t("lib_scanning", n=0)
+        self.lib_stats_lbl.configure(text=self.lib_scan_msg, text_color=WARN_COL)
+
+        def work():
+            total = 0
+            def prog(added, _scanned):
+                self.msgs.put(("lib_scan_prog", total + added))
+            for folder in targets:
+                if self.lib_scan_cancel.is_set():
+                    break
+                total += self.library.scan_folder(folder, self.ffmpeg, on_progress=prog, cancel_event=self.lib_scan_cancel)
+            self.msgs.put(("lib_scan_done", total))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _lib_pick_and_scan(self):
         if self.lib_scanning:
             return
@@ -1693,7 +1753,9 @@ class App(ctk.CTk):
 
     def _show_lib_toolbar_menu(self):
         m = tk.Menu(self, tearoff=0, bg=CARD, fg=TEXT, activebackground=ACCENT, activeforeground="#ffffff")
+        m.add_command(label=t("lib_add_files"), command=self._lib_pick_files)
         m.add_command(label=t("lib_add_folder"), command=self._lib_pick_and_scan)
+        m.add_command(label=t("lib_scan_device"), command=self._lib_scan_device)
         m.add_command(label=t("lib_refresh"), command=self._lib_refresh_all)
         m.add_separator()
         m.add_command(label=t("sync_playlists"), command=self._open_sync_playlists_dlg)

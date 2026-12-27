@@ -1,6 +1,6 @@
 # 📓 Блокнотик змін, виправлень і покращень — SaveNook (раніше YT Downloader)
 
-> **Поточна версія:** `v3.0.1` (SaveNook — хотфікс Android YouTube/YT Music HTTP 403, легший Universal APK, полірування Налаштувань Windows)  
+> **Поточна версія:** `v3.0.2` (SaveNook — теплий Python-воркер + JS-less `visionos` прискорення Android, фікс синхронізації Бібліотеки, автооновлення версії на сайті)  
 > **Оновлено:** 2026-12-27  
 > Цей документ фіксує результати аудиту коду та погоджений план розвитку для наступних релізів.
 
@@ -155,3 +155,12 @@
 - [x] **Зменшено розмір універсального `SaveNook.apk`:** виключено нативні бібліотеки `x86` / `x86_64` у `packaging.jniLibs.excludes` (залишено `arm64-v8a` та `armeabi-v7a`).
 - [x] **Ширше вікно Налаштувань на Windows:** `560×560` → `620×560`, щоб 4-та колонка тем та іконок не обрізалась справа.
 - [x] **Чиста збірка Android:** замінено deprecated `Icons.Default.PlaylistAdd` → `Icons.AutoMirrored.Filled.PlaylistAdd`.
+
+### ⚡ Оновлення `v3.0.2`
+- [x] **У 5–10× швидше «Отримую інформацію…» на Android:**
+  - постійний теплий Python-воркер ([YtDlpWorker.kt](file:///C:/Users/sheme/.gemini/antigravity/scratch/yt-downloader/android/app/src/main/java/com/shemeliak/ytdownloader/YtDlpWorker.kt)) без холодного перезапуску `libpython.so` і з RAM-кешем `INFO_CACHE` (`process=False`);
+  - швидкий JS-less шлях `visionos` (`player_skip=js,initial_data;skip=hls,translated_subs`, без повільного інтерпретатора QuickJS) з автоматичним fallback на стандартні клієнти + QuickJS у разі помилки;
+  - паралельний запуск `prefetchUrl` одночасно з прев'ю (`120 мс` debounce) і збереження активного prefetch при натисканні «Скачати».
+- [x] **Фікс зниклих треків у Бібліотеці Android:** `LibraryRepo` переведено на потокобезпечний singleton (`getInstance`), додано автосканування `Downloads/SaveNook` і `YTDownloader` (`scanPublicDownloads`) при старті та натисканні «Оновити».
+- [x] **Автосинхронізація версії на сайті:** бейдж і заголовок на `docs/index.html` тепер підтягують актуальний `tag_name` напряму з GitHub Releases API (кнопки завантаження вже ведуть на `/releases/latest/download/...`).
+- [x] **Імпорт будь-якої музики та відео з пристрою в Бібліотеку:** на Android — меню **«+ Додати ▾»** (*Обрати файли, Додати папку, Сканувати весь пристрій* через `MediaStore`); на Windows — вибір окремих медіафайлів та сканування папок `Music / Videos / Downloads`.

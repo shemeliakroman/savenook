@@ -67,10 +67,12 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
@@ -196,6 +198,76 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val filePicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenMultipleDocuments()
+                ) { uris ->
+                    if (uris.isNotEmpty()) {
+                        uris.forEach { uri ->
+                            runCatching {
+                                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                        }
+                        vm.importFiles(uris)
+                    }
+                }
+
+                val mediaPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { grants ->
+                    val hasAudio: Boolean
+                    val hasVideo: Boolean
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        hasAudio = grants[Manifest.permission.READ_MEDIA_AUDIO] == true
+                        hasVideo = grants[Manifest.permission.READ_MEDIA_VIDEO] == true
+                    } else {
+                        val ok = grants[Manifest.permission.READ_EXTERNAL_STORAGE] == true
+                        hasAudio = ok
+                        hasVideo = ok
+                    }
+                    if (hasAudio || hasVideo) {
+                        vm.scanDeviceMedia(includeAudio = hasAudio, includeVideo = hasVideo)
+                    } else {
+                        Toast.makeText(
+                            this@MainActivity,
+                            I18n.tr(state.lang, "lib_perm_denied"),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
+                }
+
+                val triggerDeviceScan: () -> Unit = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val hasAudio = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.READ_MEDIA_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val hasVideo = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.READ_MEDIA_VIDEO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasAudio || hasVideo) {
+                            vm.scanDeviceMedia(includeAudio = hasAudio, includeVideo = hasVideo)
+                        } else {
+                            mediaPermLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_MEDIA_AUDIO,
+                                    Manifest.permission.READ_MEDIA_VIDEO,
+                                )
+                            )
+                        }
+                    } else {
+                        val ok = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.READ_EXTERNAL_STORAGE,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (ok) {
+                            vm.scanDeviceMedia(includeAudio = true, includeVideo = true)
+                        } else {
+                            mediaPermLauncher.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE))
+                        }
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize().background(palette.bg)) {
                     if (!isInPip) {
                         Scaffold(
@@ -272,7 +344,9 @@ class MainActivity : ComponentActivity() {
                                         state = state,
                                         palette = palette,
                                         vm = vm,
+                                        onPickFiles = { filePicker.launch(arrayOf("audio/*", "video/*")) },
                                         onPickFolder = { folderPicker.launch(null) },
+                                        onScanDevice = triggerDeviceScan,
                                         onShareItem = ::shareMediaItem,
                                         onOpenExternal = ::openInExternalPlayer,
                                     )
@@ -1482,11 +1556,14 @@ private fun LibraryTab(
     state: UiState,
     palette: AppPalette,
     vm: MainViewModel,
+    onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
+    onScanDevice: () -> Unit,
     onShareItem: (MediaItem) -> Unit,
     onOpenExternal: (MediaItem) -> Unit,
 ) {
     var sortMenuOpen by remember { mutableStateOf(false) }
+    var addMenuOpen by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp),
@@ -1553,11 +1630,30 @@ private fun LibraryTab(
             Text(statsText, color = palette.textMuted, fontSize = 12.sp)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = onPickFolder) {
-                    Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(I18n.tr(state.lang, "lib_add_folder"), color = palette.textPrimary, fontSize = 12.sp)
+                Box {
+                    Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = { addMenuOpen = true }) {
+                        Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("${I18n.tr(state.lang, "lib_add_menu")} ▾", color = palette.textPrimary, fontSize = 12.sp)
+                        }
+                    }
+                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }, containerColor = palette.card) {
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(state.lang, "lib_add_files"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.LibraryMusic, contentDescription = null, tint = palette.textMuted) },
+                            onClick = { addMenuOpen = false; onPickFiles() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(state.lang, "lib_add_folder"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = palette.textMuted) },
+                            onClick = { addMenuOpen = false; onPickFolder() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(I18n.tr(state.lang, "lib_scan_device"), color = palette.textPrimary) },
+                            leadingIcon = { Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = palette.accent) },
+                            onClick = { addMenuOpen = false; onScanDevice() },
+                        )
                     }
                 }
                 Surface(shape = RoundedCornerShape(9.dp), color = palette.card, border = BorderStroke(1.dp, palette.cardBorder), onClick = vm::refreshLibrary) {
@@ -1603,8 +1699,13 @@ private fun LibraryTab(
                         Spacer(Modifier.height(6.dp))
                         Text(I18n.tr(state.lang, "lib_empty_sub"), color = palette.textMuted, fontSize = 13.sp)
                         Spacer(Modifier.height(14.dp))
-                        Button(onClick = onPickFolder, colors = ButtonDefaults.buttonColors(containerColor = palette.accent), shape = RoundedCornerShape(11.dp)) {
-                            Text(I18n.tr(state.lang, "lib_pick_folder"), color = Color.White)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onScanDevice, colors = ButtonDefaults.buttonColors(containerColor = palette.accent), shape = RoundedCornerShape(11.dp)) {
+                                Text(I18n.tr(state.lang, "lib_scan_device"), color = Color.White)
+                            }
+                            OutlinedButton(onClick = onPickFiles, border = BorderStroke(1.dp, palette.accent), shape = RoundedCornerShape(11.dp)) {
+                                Text(I18n.tr(state.lang, "lib_add_files"), color = palette.accent)
+                            }
                         }
                     }
                 }

@@ -95,7 +95,7 @@ object DownloadManager {
     private val _state = MutableStateFlow(DownloadState(lang = I18n.detectLang()))
     val state: StateFlow<DownloadState> = _state.asStateFlow()
 
-    private val _libraryChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _libraryChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val libraryChanged: SharedFlow<Unit> = _libraryChanged.asSharedFlow()
 
     private var initJob: Job? = null
@@ -114,17 +114,20 @@ object DownloadManager {
     private val pendingQueue = mutableListOf<QueuedDownload>()
     private val spotifyCache = HashMap<String, Pair<SpotifyCollection, Long>>()
     private val prefetchFiles = HashMap<String, Pair<File, Long>>()
+    private val prefetchedWarmUrls = HashMap<String, Long>()
 
     private val SIZE_RE = Regex("([0-9.]+\\s*[KMGTP]i?B)", RegexOption.IGNORE_CASE)
     private val SPEED_RE = Regex("at\\s+([0-9.]+\\s*[KMGTP]i?B/s)", RegexOption.IGNORE_CASE)
     private const val PREFETCH_TTL_MS = 180_000L
+    private const val YT_FAST_EXTRACTOR_ARGS =
+        "youtube:player_client=visionos;player_skip=js,initial_data;skip=hls,translated_subs"
 
     @Synchronized
-    fun ensureInit(application: Application, repo: LibraryRepo) {
+    fun ensureInit(application: Application, @Suppress("UNUSED_PARAMETER") repo: LibraryRepo) {
+        libraryRepo = LibraryRepo.getInstance(application)
         if (initialized) return
         initialized = true
         app = application
-        libraryRepo = repo
         val lang = I18n.detectLang()
         currentLang = lang
         _state.update { it.copy(lang = lang, statusText = I18n.tr(lang, "ready")) }
@@ -139,6 +142,9 @@ object DownloadManager {
                 FFmpeg.getInstance().init(app)
                 val ver = readYtDlpVersion()
                 _state.update { it.copy(engineReady = true, ytdlpVersion = ver) }
+
+                // Warm up persistent Python worker in background so first link is instant
+                launch { YtDlpWorker.warmup(app) }
 
                 val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
                 val lastCheck = prefs.getLong("last_ytdlp_update", 0L)
@@ -197,6 +203,10 @@ object DownloadManager {
             val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
             prefs.edit().putLong("last_ytdlp_update", System.currentTimeMillis()).apply()
             val ver = readYtDlpVersion()
+            if (status == YoutubeDL.UpdateStatus.DONE) {
+                synchronized(prefetchedWarmUrls) { prefetchedWarmUrls.clear() }
+                YtDlpWorker.restart(app)
+            }
             val key = when (status) {
                 YoutubeDL.UpdateStatus.DONE -> "upd_ready"
                 YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> if (silentIfCurrent) "upd_btn" else "upd_latest"
@@ -213,7 +223,31 @@ object DownloadManager {
         }
     }
 
-    private fun applySpeedOptions(req: YoutubeDLRequest, url: String?) {
+    private fun canUseFastYouTube(url: String?, params: DownloadParams? = null): Boolean {
+        if (url == null || !PlatformResolver.isYouTubeFamily(url)) return false
+        if (params != null && (!params.cookiesFilePath.isNullOrBlank() || params.embedSubs)) return false
+        return true
+    }
+
+    private fun buildSpeedArgs(fastYouTube: Boolean): List<String> {
+        val args = mutableListOf(
+            "--cache-dir", cacheDir().absolutePath,
+            "--force-ipv4",
+            "--socket-timeout", "10",
+            "--ignore-config",
+            "--no-mtime",
+            "--newline",
+            "--concurrent-fragments", "4",
+        )
+        if (fastYouTube) {
+            args.add("--no-check-formats")
+            args.add("--extractor-args")
+            args.add(YT_FAST_EXTRACTOR_ARGS)
+        }
+        return args
+    }
+
+    private fun applySpeedOptions(req: YoutubeDLRequest, fastYouTube: Boolean = false) {
         req.addOption("--cache-dir", cacheDir().absolutePath)
         req.addOption("--force-ipv4")
         req.addOption("--socket-timeout", 10)
@@ -221,24 +255,42 @@ object DownloadManager {
         req.addOption("--no-mtime")
         req.addOption("--newline")
         req.addOption("--concurrent-fragments", 4)
+        if (fastYouTube) {
+            req.addOption("--no-check-formats")
+            req.addOption("--extractor-args", YT_FAST_EXTRACTOR_ARGS)
+        }
     }
 
     fun prefetchUrl(url: String) {
         if (_state.value.downloading || PlatformResolver.isMusicResolverUrl(url)) return
+        val now = System.currentTimeMillis()
+        val warmTs = synchronized(prefetchedWarmUrls) { prefetchedWarmUrls[url] }
+        if (warmTs != null && now - warmTs < PREFETCH_TTL_MS && YtDlpWorker.isReady()) return
+        if (url == YtDlpWorker.activePrefetchUrl) return
         val existing = synchronized(prefetchFiles) { prefetchFiles[url] }
-        if (existing != null && existing.first.exists() && System.currentTimeMillis() - existing.second < PREFETCH_TTL_MS) {
+        if (existing != null && existing.first.exists() && now - existing.second < PREFETCH_TTL_MS) {
             return
         }
-        cancelPrefetch()
+        cancelPrefetch(keepIfUrl = url)
         prefetchJob = scope.launch {
             initJob?.join()
             if (!_state.value.engineReady || _state.value.downloading) return@launch
+            val fastYt = canUseFastYouTube(url)
+            val pfArgs = buildSpeedArgs(fastYt) + listOf("--no-playlist")
+            val warmOk = YtDlpWorker.prefetch(app, url, pfArgs, useQjs = !fastYt)
+            if (warmOk) {
+                synchronized(prefetchedWarmUrls) { prefetchedWarmUrls[url] = System.currentTimeMillis() }
+                return@launch
+            }
+            if (_state.value.downloading || YtDlpWorker.isReady()) return@launch
+
+            // Fallback: cold disk prefetch if persistent worker could not start
             val outFile = File(prefetchDir(), "${LibraryRepo.makeId(url)}.info.json")
             val pid = "pf_${System.currentTimeMillis()}"
             prefetchProcessId = pid
             try {
                 val req = YoutubeDLRequest(url)
-                applySpeedOptions(req, url)
+                applySpeedOptions(req, fastYouTube = fastYt)
                 req.addOption("--dump-single-json")
                 req.addOption("--no-playlist")
                 req.addOption("--skip-download")
@@ -257,7 +309,8 @@ object DownloadManager {
         }
     }
 
-    private fun cancelPrefetch() {
+    private fun cancelPrefetch(keepIfUrl: String? = null) {
+        if (keepIfUrl != null && YtDlpWorker.activePrefetchUrl == keepIfUrl) return
         val pid = prefetchProcessId
         prefetchProcessId = null
         prefetchJob?.cancel()
@@ -271,15 +324,23 @@ object DownloadManager {
         if (!_state.value.engineReady || query.isBlank()) return emptyList()
         cancelPrefetch()
         val prefix = if (source == "sc") "scsearch8:" else "ytsearch8:"
+        val searchTarget = "$prefix${query.trim()}"
         val pid = "sr_${System.currentTimeMillis()}"
         return runCatching {
-            val req = YoutubeDLRequest("$prefix${query.trim()}")
-            applySpeedOptions(req, null)
-            req.addOption("--flat-playlist")
-            req.addOption("--dump-single-json")
-            req.addOption("--skip-download")
-            val resp = YoutubeDL.getInstance().execute(req, processId = pid, redirectErrorStream = false, callback = null)
-            val entries = JSONObject(resp.out.trim()).optJSONArray("entries") ?: return@runCatching emptyList()
+            val rawJson = YtDlpWorker.runJson(
+                app = app,
+                url = searchTarget,
+                argv = buildSpeedArgs(fastYouTube = false) + listOf("--flat-playlist"),
+                useQjs = false,
+            ) ?: run {
+                val req = YoutubeDLRequest(searchTarget)
+                applySpeedOptions(req, fastYouTube = false)
+                req.addOption("--flat-playlist")
+                req.addOption("--dump-single-json")
+                req.addOption("--skip-download")
+                YoutubeDL.getInstance().execute(req, processId = pid, redirectErrorStream = false, callback = null).out.trim()
+            }
+            val entries = JSONObject(rawJson).optJSONArray("entries") ?: return@runCatching emptyList()
             val out = mutableListOf<SearchResult>()
             for (i in 0 until entries.length()) {
                 val o = entries.optJSONObject(i) ?: continue
@@ -359,7 +420,12 @@ object DownloadManager {
     }
 
     private fun startJob(context: Context, params: DownloadParams) {
-        cancelPrefetch()
+        val joiningPrefetch = params.urls.size == 1 &&
+            !params.wholePlaylist &&
+            params.urls.first() == YtDlpWorker.activePrefetchUrl
+        if (!joiningPrefetch) {
+            cancelPrefetch()
+        }
         cancelRequested = false
         currentLang = params.lang
 
@@ -539,15 +605,23 @@ object DownloadManager {
 
         var playlistFolder: String? = null
         if (params.wholePlaylist) {
-            val pid = "pl_${System.currentTimeMillis()}"
-            activeProcessId = pid
             runCatching {
-                val pReq = YoutubeDLRequest(targetUrl)
-                applySpeedOptions(pReq, targetUrl)
-                pReq.addOption("--flat-playlist")
-                pReq.addOption("--dump-single-json")
-                val resp = YoutubeDL.getInstance().execute(pReq, processId = pid)
-                val obj = JSONObject(resp.out.trim())
+                val fastPl = canUseFastYouTube(targetUrl)
+                val rawPl = YtDlpWorker.runJson(
+                    app = app,
+                    url = targetUrl,
+                    argv = buildSpeedArgs(fastPl) + listOf("--flat-playlist"),
+                    useQjs = false,
+                ) ?: run {
+                    val pid = "pl_${System.currentTimeMillis()}"
+                    activeProcessId = pid
+                    val pReq = YoutubeDLRequest(targetUrl)
+                    applySpeedOptions(pReq, fastYouTube = fastPl)
+                    pReq.addOption("--flat-playlist")
+                    pReq.addOption("--dump-single-json")
+                    YoutubeDL.getInstance().execute(pReq, processId = pid).out.trim()
+                }
+                val obj = JSONObject(rawPl)
                 if (obj.optString("_type") in setOf("playlist", "multi_video")) {
                     val pTitle = obj.optString("title", "").trim()
                     if (pTitle.isNotBlank()) playlistFolder = sanitizeFolderName(pTitle)
@@ -557,68 +631,118 @@ object DownloadManager {
             if (cancelRequested) throw YoutubeDL.CanceledException()
         }
 
-        // Skip prefetch JSON when trim, sponsorblock, subs, loudnorm, cookies, archive, or language flags are active
+        // Skip prefetch cache when trim, sponsorblock, subs, loudnorm, cookies, archive, or language flags are active
         val hasSpecialFlags = params.trimFrom.isNotBlank() || params.trimTo.isNotBlank() ||
             params.sponsorBlock || params.embedSubs || params.loudnorm ||
             !params.cookiesFilePath.isNullOrBlank() || !params.archiveFilePath.isNullOrBlank() ||
             params.audioLang != "auto" || params.subLang != "auto"
-        val cachedPrefetch = if (!params.wholePlaylist && !hasSpecialFlags) {
-            synchronized(prefetchFiles) { prefetchFiles[targetUrl] }?.takeIf {
-                it.first.exists() && System.currentTimeMillis() - it.second < PREFETCH_TTL_MS
-            }?.first
-        } else null
 
-        val procId = "dl_${System.currentTimeMillis()}"
-        activeProcessId = procId
+        if (!params.wholePlaylist && !hasSpecialFlags) {
+            YtDlpWorker.waitForInflightPrefetch(targetUrl, { cancelRequested })
+            if (cancelRequested) throw YoutubeDL.CanceledException()
+        }
 
         val callback: (Float, Long, String) -> Unit = { pct, etaSec, line ->
             updateProgressFromLine(pct, etaSec, line, prefix, params.lang)
         }
-
-        val execFresh: (Boolean) -> Unit = { useFallbackClient ->
-            val retryId = "dl_r_${System.currentTimeMillis()}"
-            activeProcessId = retryId
-            val req = YoutubeDLRequest(targetUrl)
-            applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-            if (useFallbackClient) {
-                req.addOption("--extractor-args", "youtube:player_client=visionos,web_safari")
-            }
-            YoutubeDL.getInstance().execute(req, processId = retryId, redirectErrorStream = false, callback = callback)
+        val onWorkerProgress: (Float, Long, Double, Long, Long) -> Unit = { pct, eta, speedBps, total, downloaded ->
+            updateProgressFromWorker(pct, eta, speedBps, total, downloaded, prefix, params.lang)
+        }
+        val onWorkerStage: (String) -> Unit = { stageLine ->
+            updateStageFromWorker(stageLine, prefix, params.lang)
         }
 
-        try {
-            if (cachedPrefetch != null) {
+        val fastYt = canUseFastYouTube(targetUrl, params)
+        val allowCache = !params.wholePlaylist && !hasSpecialFlags
+
+        // Attempt 1: warm persistent Python worker (0ms startup + in-RAM prefetch + JS-less visionos)
+        val wArgs1 = buildCommonDownloadArgs(targetUrl, outTemplate, params, isSpotify = false, fastYouTube = fastYt)
+        var workerRes = YtDlpWorker.runDownload(
+            app = app,
+            url = targetUrl,
+            argv = wArgs1,
+            useCache = allowCache,
+            useQjs = !fastYt,
+            allowPlaylistErrors = params.wholePlaylist,
+            onProgress = onWorkerProgress,
+            onStage = onWorkerStage,
+        )
+        if (cancelRequested) throw YoutubeDL.CanceledException()
+
+        var triedFullClient = !fastYt
+        if (!workerRes.ok && !workerRes.workerFailed && fastYt) {
+            // Fast visionos path failed — wipe caches and retry once with default clients + QuickJS
+            triedFullClient = true
+            runCatching { cacheDir().deleteRecursively() }
+            synchronized(prefetchedWarmUrls) { prefetchedWarmUrls.remove(targetUrl) }
+            YtDlpWorker.clearCache(targetUrl)
+            val wArgs2 = buildCommonDownloadArgs(targetUrl, outTemplate, params, isSpotify = false, fastYouTube = false)
+            workerRes = YtDlpWorker.runDownload(
+                app = app,
+                url = targetUrl,
+                argv = wArgs2,
+                useCache = false,
+                useQjs = true,
+                allowPlaylistErrors = params.wholePlaylist,
+                onProgress = onWorkerProgress,
+                onStage = onWorkerStage,
+            )
+            if (cancelRequested) throw YoutubeDL.CanceledException()
+        }
+
+        if (!workerRes.ok) {
+            if (workerRes.workerFailed) {
+                // Fallback: cold youtubedl-android execution
+                val cachedPrefetch = if (allowCache) {
+                    synchronized(prefetchFiles) { prefetchFiles[targetUrl] }?.takeIf {
+                        it.first.exists() && System.currentTimeMillis() - it.second < PREFETCH_TTL_MS
+                    }?.first
+                } else null
+
+                val execFresh: (Boolean) -> Unit = { useFast ->
+                    val retryId = "dl_r_${System.currentTimeMillis()}"
+                    activeProcessId = retryId
+                    val req = YoutubeDLRequest(targetUrl)
+                    applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false, fastYouTube = useFast)
+                    YoutubeDL.getInstance().execute(req, processId = retryId, redirectErrorStream = false, callback = callback)
+                }
+
                 try {
-                    val req = YoutubeDLRequest(emptyList())
-                    req.addOption("--load-info-json", cachedPrefetch.absolutePath)
-                    applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-                    YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
+                    if (cachedPrefetch != null) {
+                        try {
+                            val procId = "dl_${System.currentTimeMillis()}"
+                            activeProcessId = procId
+                            val req = YoutubeDLRequest(emptyList())
+                            req.addOption("--load-info-json", cachedPrefetch.absolutePath)
+                            applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false, fastYouTube = fastYt)
+                            YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
+                        } catch (ce: YoutubeDL.CanceledException) {
+                            throw ce
+                        } catch (_: Exception) {
+                            if (cancelRequested) throw YoutubeDL.CanceledException()
+                            synchronized(prefetchFiles) { prefetchFiles.remove(targetUrl) }
+                            runCatching { cachedPrefetch.delete() }
+                            execFresh(fastYt)
+                        }
+                    } else {
+                        execFresh(if (triedFullClient) false else fastYt)
+                    }
                 } catch (ce: YoutubeDL.CanceledException) {
                     throw ce
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     if (cancelRequested) throw YoutubeDL.CanceledException()
-                    synchronized(prefetchFiles) { prefetchFiles.remove(targetUrl) }
-                    runCatching { cachedPrefetch.delete() }
-                    execFresh(false)
+                    if (PlatformResolver.isYouTubeFamily(targetUrl) && !triedFullClient) {
+                        runCatching { cacheDir().deleteRecursively() }
+                        synchronized(prefetchFiles) {
+                            prefetchFiles.remove(targetUrl)?.first?.let { runCatching { it.delete() } }
+                        }
+                        execFresh(false)
+                    } else {
+                        throw e
+                    }
                 }
             } else {
-                val req = YoutubeDLRequest(targetUrl)
-                applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-                YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
-            }
-        } catch (ce: YoutubeDL.CanceledException) {
-            throw ce
-        } catch (e: Exception) {
-            if (cancelRequested) throw YoutubeDL.CanceledException()
-            val isHttp403 = (e.message ?: "").contains("403")
-            if (PlatformResolver.isYouTubeFamily(targetUrl) && isHttp403) {
-                runCatching { cacheDir().deleteRecursively() }
-                synchronized(prefetchFiles) {
-                    prefetchFiles.remove(targetUrl)?.first?.let { runCatching { it.delete() } }
-                }
-                execFresh(true)
-            } else {
-                throw e
+                throw YoutubeDLException(workerRes.error ?: I18n.tr(params.lang, "no_files"))
             }
         }
 
@@ -641,6 +765,7 @@ object DownloadManager {
                 saved.add(item)
                 libraryRepo.recordHistory(targetUrl, item.title, plat.id, params.mode, if (params.mode == "audio") params.audioFormat else params.videoFormat)
                 libraryRepo.recordDownloadStat(1)
+                _libraryChanged.tryEmit(Unit)
             }
         }
         return saved to null
@@ -694,18 +819,27 @@ object DownloadManager {
             }
 
             try {
-                val srId = "sp_sr_${System.currentTimeMillis()}_$idx"
-                activeProcessId = srId
-                val srReq = YoutubeDLRequest("ytsearch5:$label audio")
-                applySpeedOptions(srReq, null)
-                srReq.addOption("--flat-playlist")
-                srReq.addOption("--dump-single-json")
-                srReq.addOption("--skip-download")
-                val srResp = YoutubeDL.getInstance().execute(srReq, processId = srId)
-                activeProcessId = null
+                val searchQuery = "ytsearch5:$label audio"
+                val srJson = YtDlpWorker.runJson(
+                    app = app,
+                    url = searchQuery,
+                    argv = buildSpeedArgs(fastYouTube = false) + listOf("--flat-playlist"),
+                    useQjs = false,
+                ) ?: run {
+                    val srId = "sp_sr_${System.currentTimeMillis()}_$idx"
+                    activeProcessId = srId
+                    val srReq = YoutubeDLRequest(searchQuery)
+                    applySpeedOptions(srReq, fastYouTube = false)
+                    srReq.addOption("--flat-playlist")
+                    srReq.addOption("--dump-single-json")
+                    srReq.addOption("--skip-download")
+                    val out = YoutubeDL.getInstance().execute(srReq, processId = srId).out
+                    activeProcessId = null
+                    out
+                }
                 if (cancelRequested) break
 
-                val matchUrl = PlatformResolver.pickBestYtMatch(track, srResp.out)
+                val matchUrl = PlatformResolver.pickBestYtMatch(track, srJson)
                 if (matchUrl == null) {
                     lastErr = "$label: not found"
                     continue
@@ -716,14 +850,53 @@ object DownloadManager {
                 val numPrefix = if (isCollection) "%03d - ".format(idx + 1) else ""
                 val outTemplate = "${trackDir.absolutePath}/$numPrefix$stem.%(ext)s"
 
-                val dlId = "sp_dl_${System.currentTimeMillis()}_$idx"
-                activeProcessId = dlId
-                val dlReq = YoutubeDLRequest(matchUrl)
-                applyCommonDownloadOptions(dlReq, matchUrl, outTemplate, spParams, isSpotify = true)
-                YoutubeDL.getInstance().execute(dlReq, processId = dlId, redirectErrorStream = false) { pct, eta, line ->
-                    updateProgressFromLine(pct, eta, line, tPrefix, params.lang)
+                val onSpProg: (Float, Long, Double, Long, Long) -> Unit = { pct, eta, speedBps, total, downloaded ->
+                    updateProgressFromWorker(pct, eta, speedBps, total, downloaded, tPrefix, params.lang)
                 }
-                activeProcessId = null
+                val onSpStage: (String) -> Unit = { stageLine ->
+                    updateStageFromWorker(stageLine, tPrefix, params.lang)
+                }
+
+                val spArgsFast = buildCommonDownloadArgs(matchUrl, outTemplate, spParams, isSpotify = true, fastYouTube = true)
+                var spRes = YtDlpWorker.runDownload(
+                    app = app,
+                    url = matchUrl,
+                    argv = spArgsFast,
+                    useCache = false,
+                    useQjs = false,
+                    allowPlaylistErrors = false,
+                    onProgress = onSpProg,
+                    onStage = onSpStage,
+                )
+                if (cancelRequested) break
+                if (!spRes.ok && !spRes.workerFailed) {
+                    val spArgsFull = buildCommonDownloadArgs(matchUrl, outTemplate, spParams, isSpotify = true, fastYouTube = false)
+                    spRes = YtDlpWorker.runDownload(
+                        app = app,
+                        url = matchUrl,
+                        argv = spArgsFull,
+                        useCache = false,
+                        useQjs = true,
+                        allowPlaylistErrors = false,
+                        onProgress = onSpProg,
+                        onStage = onSpStage,
+                    )
+                    if (cancelRequested) break
+                }
+                if (!spRes.ok) {
+                    if (spRes.workerFailed) {
+                        val dlId = "sp_dl_${System.currentTimeMillis()}_$idx"
+                        activeProcessId = dlId
+                        val dlReq = YoutubeDLRequest(matchUrl)
+                        applyCommonDownloadOptions(dlReq, matchUrl, outTemplate, spParams, isSpotify = true, fastYouTube = false)
+                        YoutubeDL.getInstance().execute(dlReq, processId = dlId, redirectErrorStream = false) { pct, eta, line ->
+                            updateProgressFromLine(pct, eta, line, tPrefix, params.lang)
+                        }
+                        activeProcessId = null
+                    } else {
+                        throw YoutubeDLException(spRes.error ?: I18n.tr(params.lang, "no_files"))
+                    }
+                }
 
                 val produced = collectProducedMedia(trackDir).lastOrNull()
                 if (produced == null) {
@@ -749,6 +922,7 @@ object DownloadManager {
                     saved.add(item)
                     libraryRepo.recordHistory(track.sourceUrl, item.title, PlatformResolver.detectPlatform(targetUrl).id, "audio", spParams.audioFormat)
                     libraryRepo.recordDownloadStat(1)
+                    _libraryChanged.tryEmit(Unit)
                 }
                 runCatching { trackDir.deleteRecursively() }
             } catch (ce: YoutubeDL.CanceledException) {
@@ -761,16 +935,16 @@ object DownloadManager {
         return saved to lastErr
     }
 
-    private fun applyCommonDownloadOptions(
-        req: YoutubeDLRequest,
+    private fun buildCommonDownloadArgs(
         url: String,
         outTemplate: String,
         params: DownloadParams,
         isSpotify: Boolean,
-    ) {
-        applySpeedOptions(req, url)
-        req.addOption("-o", outTemplate)
-        if (params.wholePlaylist) req.addOption("--yes-playlist") else req.addOption("--no-playlist")
+        fastYouTube: Boolean,
+    ): List<String> {
+        val args = buildSpeedArgs(fastYouTube).toMutableList()
+        args.addAll(listOf("-o", outTemplate))
+        args.add(if (params.wholePlaylist) "--yes-playlist" else "--no-playlist")
 
         if (params.mode == "video") {
             val fmt = params.videoFormat.lowercase(Locale.ROOT)
@@ -779,67 +953,125 @@ object DownloadManager {
             } else {
                 "bv*+ba/b"
             }
-            req.addOption("-f", fmtExpr)
+            args.addAll(listOf("-f", fmtExpr))
 
             val sorts = mutableListOf<String>()
             if (params.videoQuality != "best") sorts.add("res:${params.videoQuality}") else sorts.add("res")
             if (params.h264Compat && fmt != "webm") sorts.add("vcodec:h264")
             if (fmt == "mp4" || params.h264Compat) sorts.add("acodec:aac")
-            if (sorts.isNotEmpty()) req.addOption("-S", sorts.joinToString(","))
+            if (sorts.isNotEmpty()) args.addAll(listOf("-S", sorts.joinToString(",")))
 
-            req.addOption("--merge-output-format", fmt)
-            if (fmt != "webm") req.addOption("--remux-video", fmt)
+            args.addAll(listOf("--merge-output-format", fmt))
+            if (fmt != "webm") args.addAll(listOf("--remux-video", fmt))
             if (params.embedSubs) {
-                req.addOption("--write-subs")
-                req.addOption("--write-auto-subs")
+                args.add("--write-subs")
+                args.add("--write-auto-subs")
                 val subLangs = when (params.subLang) {
                     "all" -> "all"
                     "auto" -> if (params.lang == "en") "en.*" else "${params.lang}.*,en.*"
                     else -> "${params.subLang}.*"
                 }
-                req.addOption("--sub-langs", subLangs)
-                req.addOption("--embed-subs")
+                args.addAll(listOf("--sub-langs", subLangs, "--embed-subs"))
             }
             if (params.embedThumbTags) {
-                req.addOption("--embed-metadata")
-                if (fmt != "webm") req.addOption("--embed-thumbnail")
+                args.add("--embed-metadata")
+                if (fmt != "webm") args.add("--embed-thumbnail")
             }
         } else {
             val afmt = params.audioFormat.lowercase(Locale.ROOT)
             val aSel = if (params.audioLang != "auto" && params.audioLang.isNotBlank()) {
                 "ba[language^=${params.audioLang}]/ba/b"
             } else "ba/b"
-            req.addOption("-f", aSel)
-            req.addOption("-x")
-            req.addOption("--audio-format", afmt)
+            args.addAll(listOf("-f", aSel, "-x", "--audio-format", afmt))
             if (afmt != "flac" && afmt != "wav") {
                 val aq = if (params.audioQuality == "best") "0" else "${params.audioQuality}K"
-                req.addOption("--audio-quality", aq)
+                args.addAll(listOf("--audio-quality", aq))
             }
             if (params.loudnorm) {
-                req.addOption("--postprocessor-args", "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11")
+                args.addAll(listOf("--postprocessor-args", "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"))
             }
             if (params.embedThumbTags && !isSpotify) {
-                req.addOption("--embed-metadata")
-                if (afmt != "wav") req.addOption("--embed-thumbnail")
+                args.add("--embed-metadata")
+                if (afmt != "wav") args.add("--embed-thumbnail")
             }
         }
         params.cookiesFilePath?.takeIf { it.isNotBlank() && File(it).exists() }?.let {
-            req.addOption("--cookies", it)
+            args.addAll(listOf("--cookies", it))
         }
         params.archiveFilePath?.takeIf { it.isNotBlank() }?.let {
-            req.addOption("--download-archive", it)
+            args.addAll(listOf("--download-archive", it))
         }
 
         val tf = params.trimFrom.trim()
         val tt = params.trimTo.trim()
         if (tf.isNotBlank() || tt.isNotBlank()) {
-            req.addOption("--download-sections", "*$tf-$tt")
-            req.addOption("--force-keyframes-at-cuts")
+            args.addAll(listOf("--download-sections", "*$tf-$tt", "--force-keyframes-at-cuts"))
         }
         if (params.sponsorBlock && PlatformResolver.isYouTubeFamily(url)) {
-            req.addOption("--sponsorblock-remove", "sponsor,selfpromo,interaction")
+            args.addAll(listOf("--sponsorblock-remove", "sponsor,selfpromo,interaction"))
         }
+        return args
+    }
+
+    private fun applyCommonDownloadOptions(
+        req: YoutubeDLRequest,
+        url: String,
+        outTemplate: String,
+        params: DownloadParams,
+        isSpotify: Boolean,
+        fastYouTube: Boolean = false,
+    ) {
+        applySpeedOptions(req, fastYouTube)
+        val nonSpeedArgs = buildCommonDownloadArgs(url, outTemplate, params, isSpotify, fastYouTube = false)
+            .drop(buildSpeedArgs(false).size)
+        req.addCommands(nonSpeedArgs)
+    }
+
+    private fun formatProgressBytes(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val mb = bytes.toDouble() / (1024.0 * 1024.0)
+        return if (mb >= 1.0) String.format(Locale.US, "%.1f MiB", mb)
+        else String.format(Locale.US, "%.0f KiB", bytes.toDouble() / 1024.0)
+    }
+
+    private fun updateStageFromWorker(raw: String, prefix: String, lang: String) {
+        val lower = raw.lowercase(Locale.ROOT)
+        val stageKey = when {
+            lower.contains("merger") -> "pp_Merger"
+            lower.contains("extractaudio") -> "pp_FFmpegExtractAudio"
+            lower.contains("embedthumbnail") -> "pp_EmbedThumbnail"
+            lower.contains("metadata") -> "pp_FFmpegMetadata"
+            lower.contains("embedsubtitle") -> "pp_FFmpegEmbedSubtitle"
+            lower.contains("videoremuxer") -> "pp_FFmpegVideoRemuxer"
+            else -> null
+        } ?: return
+        val msg = prefix + I18n.tr(lang, stageKey)
+        _state.update { it.copy(progress = -1f, statusText = msg, notifDetail = msg) }
+    }
+
+    private fun updateProgressFromWorker(
+        pct: Float,
+        etaSec: Long,
+        speedBps: Double,
+        totalBytes: Long,
+        downloadedBytes: Long,
+        prefix: String,
+        lang: String,
+    ) {
+        val clamped = if (pct >= 0f) (pct / 100f).coerceIn(0f, 1f) else -1f
+        val parts = mutableListOf<String>()
+        val sz = formatProgressBytes(if (totalBytes > 0L) totalBytes else downloadedBytes)
+        if (sz.isNotBlank()) parts.add(sz)
+        if (speedBps > 0.0) parts.add("${formatProgressBytes(speedBps.toLong())}/s")
+        parts.add("ETA ${MainViewModel.formatEta(etaSec)}")
+        val msg = I18n.tr(
+            lang,
+            "speed_eta",
+            "prefix" to prefix,
+            "pct" to if (pct >= 0f) pct.toInt().coerceIn(0, 100) else 0,
+            "extra" to parts.joinToString(" · "),
+        )
+        _state.update { it.copy(progress = clamped, statusText = msg, notifDetail = msg) }
     }
 
     private fun updateProgressFromLine(pct: Float, etaSec: Long, line: String, prefix: String, lang: String) {
@@ -887,6 +1119,7 @@ object DownloadManager {
         }
         val pid = activeProcessId
         scope.launch {
+            YtDlpWorker.abortAndRestart(app)
             if (pid != null) {
                 runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
             }

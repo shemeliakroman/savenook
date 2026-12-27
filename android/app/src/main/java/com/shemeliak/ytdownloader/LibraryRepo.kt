@@ -1,5 +1,6 @@
 package com.shemeliak.ytdownloader
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -9,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.util.Size
 import androidx.documentfile.provider.DocumentFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -80,7 +83,7 @@ data class StorageBreakdown(
     val largest: List<MediaItem> = emptyList(),
 )
 
-class LibraryRepo(private val context: Context) {
+class LibraryRepo private constructor(private val context: Context) {
     private val lock = Any()
     private val dbFile = File(context.filesDir, "library.json")
     private val thumbsDir = File(context.filesDir, "thumbs").apply { mkdirs() }
@@ -96,6 +99,14 @@ class LibraryRepo(private val context: Context) {
     private val existsCacheTtlMs = 15_000L
 
     companion object {
+        @Volatile
+        private var instance: LibraryRepo? = null
+
+        fun getInstance(context: Context): LibraryRepo =
+            instance ?: synchronized(this) {
+                instance ?: LibraryRepo(context.applicationContext).also { instance = it }
+            }
+
         val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "mov", "avi", "m4v")
         val AUDIO_EXTS = setOf("mp3", "m4a", "opus", "flac", "wav", "ogg", "aac")
         val MEDIA_EXTS = VIDEO_EXTS + AUDIO_EXTS
@@ -887,10 +898,428 @@ class LibraryRepo(private val context: Context) {
         return added
     }
 
+    fun importDocumentUris(uris: List<Uri>, onProgress: (Int) -> Unit = {}): Int {
+        var added = 0
+        for (uri in uris) {
+            runCatching {
+                val uriStr = uri.toString()
+                var name = ""
+                var size = 0L
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        name = c.getString(0)?.trim().orEmpty()
+                        if (!c.isNull(1)) size = c.getLong(1)
+                    }
+                }
+                if (name.isBlank() || size <= 0L) {
+                    val doc = DocumentFile.fromSingleUri(context, uri)
+                    if (name.isBlank()) name = doc?.name?.trim().orEmpty()
+                    if (size <= 0L) size = doc?.length() ?: 0L
+                }
+                if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/') ?: "Media"
+                val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT)
+                var extLow = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                if (extLow.isBlank() || extLow == name.lowercase(Locale.ROOT)) {
+                    extLow = when (mime) {
+                        "audio/mpeg", "audio/mp3" -> "mp3"
+                        "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/aac" -> "m4a"
+                        "audio/ogg", "audio/opus" -> "opus"
+                        "audio/flac", "audio/x-flac" -> "flac"
+                        "audio/wav", "audio/x-wav" -> "wav"
+                        "video/mp4" -> "mp4"
+                        "video/webm" -> "webm"
+                        "video/x-matroska" -> "mkv"
+                        else -> if (mime?.startsWith("audio/") == true) "mp3" else "mp4"
+                    }
+                }
+                val kind = if (AUDIO_EXTS.contains(extLow) || mime?.startsWith("audio/") == true) "audio" else "video"
+                val id = makeId(uriStr)
+                val existsAlready = synchronized(lock) {
+                    items.any {
+                        it.id == id || it.uriString == uriStr ||
+                            (size > 0L && it.displayName == name && it.sizeBytes == size)
+                    }
+                }
+                if (existsAlready) return@runCatching
+                val probed = probeUriOrFile(null, uri, kind, id, name)
+                val item = MediaItem(
+                    id = id,
+                    uriString = uriStr,
+                    displayName = name,
+                    kind = kind,
+                    title = probed.title ?: cleanTitle(name),
+                    channel = probed.artist ?: "",
+                    durationSec = probed.durationSec,
+                    ext = extLow.uppercase(Locale.ROOT),
+                    resolution = probed.resolution,
+                    sizeBytes = size,
+                    sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                    thumbPath = probed.thumbPath,
+                    addedAt = System.currentTimeMillis(),
+                    exists = true,
+                    platform = "device",
+                )
+                existsCache[uriStr] = true to System.currentTimeMillis()
+                synchronized(lock) {
+                    if (items.none { it.id == id || it.uriString == uriStr }) {
+                        items.add(0, item)
+                        added++
+                    }
+                }
+                onProgress(added)
+            }
+        }
+        if (added > 0) {
+            synchronized(lock) { saveLocked() }
+        }
+        return added
+    }
+
+    private fun saveFastThumbnail(uri: Uri, albumId: Long, outFile: File): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(224, 126), null)?.let { bmp ->
+                    return saveScaledThumb(bmp, outFile)
+                }
+            }
+        }
+        if (albumId > 0L) {
+            runCatching {
+                val artUri = ContentUris.withAppendedId(
+                    Uri.parse("content://media/external/audio/albumart"),
+                    albumId,
+                )
+                context.contentResolver.openInputStream(artUri)?.use { ins ->
+                    BitmapFactory.decodeStream(ins)?.let { bmp ->
+                        return saveScaledThumb(bmp, outFile)
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun scanDeviceMedia(
+        includeAudio: Boolean = true,
+        includeVideo: Boolean = true,
+        onProgress: (Int) -> Unit = {},
+    ): Int {
+        var added = 0
+        val resolver = context.contentResolver
+
+        if (includeAudio) {
+            runCatching {
+                val proj = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.DISPLAY_NAME,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.SIZE,
+                    MediaStore.Audio.Media.DATE_ADDED,
+                    MediaStore.Audio.Media.ALBUM_ID,
+                    MediaStore.Audio.Media.IS_MUSIC,
+                    MediaStore.Audio.Media.IS_RINGTONE,
+                    MediaStore.Audio.Media.IS_NOTIFICATION,
+                    MediaStore.Audio.Media.IS_ALARM,
+                )
+                val sel = "${MediaStore.Audio.Media.SIZE} > 0 AND " +
+                    "(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DURATION} >= 10000) AND " +
+                    "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
+                    "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND " +
+                    "${MediaStore.Audio.Media.IS_ALARM} = 0"
+                resolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    sel,
+                    null,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC",
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val nameCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                    val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                    val sizeCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                    val dateCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                    val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                    while (c.moveToNext()) {
+                        val rowId = c.getLong(idCol)
+                        val name = c.getString(nameCol) ?: continue
+                        if (name.startsWith(".") || name.endsWith(".part")) continue
+                        val size = c.getLong(sizeCol)
+                        if (size <= 0L) continue
+                        val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId)
+                        val uriStr = uri.toString()
+                        val id = makeId(uriStr)
+                        val dup = synchronized(lock) {
+                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
+                        }
+                        if (dup) continue
+                        val rawTitle = c.getString(titleCol)?.trim().orEmpty()
+                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
+                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
+                        val durMs = c.getLong(durCol)
+                        val durSec = (durMs + 500L) / 1000L
+                        val res = if (durSec > 0L && size > 0L) "${(size * 8L) / (durSec * 1000L)} kbps" else ""
+                        val dateSec = c.getLong(dateCol)
+                        val albumId = c.getLong(albumCol)
+                        val extLow = name.substringAfterLast('.', "mp3").lowercase(Locale.ROOT)
+                        val thumb = saveFastThumbnail(uri, albumId, File(thumbsDir, "$id.jpg"))
+                        val item = MediaItem(
+                            id = id,
+                            uriString = uriStr,
+                            displayName = name,
+                            kind = "audio",
+                            title = rawTitle.ifBlank { cleanTitle(name) },
+                            channel = artist,
+                            durationSec = durSec,
+                            ext = extLow.uppercase(Locale.ROOT),
+                            resolution = res,
+                            sizeBytes = size,
+                            sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                            thumbPath = thumb,
+                            addedAt = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis(),
+                            exists = true,
+                            platform = "device",
+                        )
+                        existsCache[uriStr] = true to System.currentTimeMillis()
+                        synchronized(lock) {
+                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                                items.add(0, item)
+                                added++
+                                if (added % 15 == 0) saveLocked()
+                            }
+                        }
+                        onProgress(added)
+                    }
+                }
+            }
+        }
+
+        if (includeVideo) {
+            runCatching {
+                val proj = arrayOf(
+                    MediaStore.Video.Media._ID,
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.TITLE,
+                    MediaStore.Video.Media.ARTIST,
+                    MediaStore.Video.Media.DURATION,
+                    MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.DATE_ADDED,
+                    MediaStore.Video.Media.HEIGHT,
+                )
+                val sel = "${MediaStore.Video.Media.SIZE} > 0 AND ${MediaStore.Video.Media.DURATION} >= 2000"
+                resolver.query(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    proj,
+                    sel,
+                    null,
+                    "${MediaStore.Video.Media.DATE_ADDED} DESC",
+                )?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                    val nameCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                    val titleCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+                    val artistCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.ARTIST)
+                    val durCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                    val sizeCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                    val dateCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                    val hCol = c.getColumnIndexOrThrow(MediaStore.Video.Media.HEIGHT)
+                    while (c.moveToNext()) {
+                        val rowId = c.getLong(idCol)
+                        val name = c.getString(nameCol) ?: continue
+                        if (name.startsWith(".") || name.endsWith(".part")) continue
+                        val size = c.getLong(sizeCol)
+                        if (size <= 0L) continue
+                        val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, rowId)
+                        val uriStr = uri.toString()
+                        val id = makeId(uriStr)
+                        val dup = synchronized(lock) {
+                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
+                        }
+                        if (dup) continue
+                        val rawTitle = c.getString(titleCol)?.trim().orEmpty()
+                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
+                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
+                        val durMs = c.getLong(durCol)
+                        val durSec = (durMs + 500L) / 1000L
+                        val height = c.getInt(hCol)
+                        val res = formatRes(height)
+                        val dateSec = c.getLong(dateCol)
+                        val extLow = name.substringAfterLast('.', "mp4").lowercase(Locale.ROOT)
+                        val thumb = saveFastThumbnail(uri, 0L, File(thumbsDir, "$id.jpg"))
+                        val item = MediaItem(
+                            id = id,
+                            uriString = uriStr,
+                            displayName = name,
+                            kind = "video",
+                            title = rawTitle.ifBlank { cleanTitle(name) },
+                            channel = artist,
+                            durationSec = durSec,
+                            ext = extLow.uppercase(Locale.ROOT),
+                            resolution = res,
+                            sizeBytes = size,
+                            sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                            thumbPath = thumb,
+                            addedAt = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis(),
+                            exists = true,
+                            platform = "device",
+                        )
+                        existsCache[uriStr] = true to System.currentTimeMillis()
+                        synchronized(lock) {
+                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                                items.add(0, item)
+                                added++
+                                if (added % 15 == 0) saveLocked()
+                            }
+                        }
+                        onProgress(added)
+                    }
+                }
+            }
+        }
+
+        if (added > 0) {
+            synchronized(lock) { saveLocked() }
+        }
+        return added
+    }
+
+    fun scanPublicDownloads(onProgress: (Int) -> Unit = {}): Int {
+        var added = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val projection = arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DISPLAY_NAME,
+                    MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.DATE_ADDED,
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                )
+                val selection = "(${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? OR ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?) AND ${MediaStore.MediaColumns.IS_PENDING} = 0"
+                val selArgs = arrayOf("%SaveNook%", "%YTDownloader%")
+                val sortOrder = "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+                resolver.query(collection, projection, selection, selArgs, sortOrder)?.use { c ->
+                    val idCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                    val nameCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)
+                    val sizeCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)
+                    val dateCol = c.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_ADDED)
+                    while (c.moveToNext()) {
+                        val rowId = c.getLong(idCol)
+                        val name = c.getString(nameCol) ?: continue
+                        val size = c.getLong(sizeCol)
+                        val dateAddedSec = c.getLong(dateCol)
+                        if (size <= 0L || name.startsWith(".") || name.endsWith(".part")) continue
+                        val extLow = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                        if (!MEDIA_EXTS.contains(extLow)) continue
+                        val uri = ContentUris.withAppendedId(collection, rowId)
+                        val uriStr = uri.toString()
+                        val id = makeId(uriStr)
+                        val existsAlready = synchronized(lock) {
+                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
+                        }
+                        if (existsAlready) continue
+                        val kind = if (AUDIO_EXTS.contains(extLow)) "audio" else "video"
+                        val probed = probeUriOrFile(null, uri, kind, id, name)
+                        val ytId = extractYtId(name)
+                        val item = MediaItem(
+                            id = id,
+                            uriString = uriStr,
+                            displayName = name,
+                            kind = kind,
+                            title = probed.title ?: cleanTitle(name),
+                            channel = probed.artist ?: "",
+                            durationSec = probed.durationSec,
+                            ext = extLow.uppercase(Locale.ROOT),
+                            resolution = probed.resolution,
+                            sizeBytes = size,
+                            sourceUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" },
+                            thumbPath = probed.thumbPath,
+                            addedAt = if (dateAddedSec > 0L) dateAddedSec * 1000L else System.currentTimeMillis(),
+                            exists = true,
+                        )
+                        existsCache[uriStr] = true to System.currentTimeMillis()
+                        synchronized(lock) {
+                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                                items.add(0, item)
+                                added++
+                            }
+                        }
+                        onProgress(added)
+                    }
+                }
+            }
+        } else {
+            val dlRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            val dirs = listOf(File(dlRoot, "SaveNook"), File(dlRoot, "YTDownloader"))
+            fun walk(dir: File, depth: Int) {
+                val children = dir.listFiles() ?: return
+                for (f in children) {
+                    val name = f.name
+                    if (name.startsWith(".")) continue
+                    if (f.isDirectory) {
+                        if (depth < 2) walk(f, depth + 1)
+                    } else if (f.isFile && f.length() > 0L && !name.endsWith(".part")) {
+                        val extLow = f.extension.lowercase(Locale.ROOT)
+                        if (!MEDIA_EXTS.contains(extLow)) continue
+                        val uri = Uri.fromFile(f)
+                        val uriStr = uri.toString()
+                        val id = makeId(uriStr)
+                        val size = f.length()
+                        val existsAlready = synchronized(lock) {
+                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
+                        }
+                        if (existsAlready) continue
+                        val kind = if (AUDIO_EXTS.contains(extLow)) "audio" else "video"
+                        val probed = probeUriOrFile(f, null, kind, id, name)
+                        val ytId = extractYtId(name)
+                        val item = MediaItem(
+                            id = id,
+                            uriString = uriStr,
+                            displayName = name,
+                            kind = kind,
+                            title = probed.title ?: cleanTitle(name),
+                            channel = probed.artist ?: "",
+                            durationSec = probed.durationSec,
+                            ext = extLow.uppercase(Locale.ROOT),
+                            resolution = probed.resolution,
+                            sizeBytes = size,
+                            sourceUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" },
+                            thumbPath = probed.thumbPath,
+                            addedAt = f.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            exists = true,
+                        )
+                        existsCache[uriStr] = true to System.currentTimeMillis()
+                        synchronized(lock) {
+                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                                items.add(0, item)
+                                added++
+                            }
+                        }
+                        onProgress(added)
+                    }
+                }
+            }
+            dirs.filter { it.exists() }.forEach { walk(it, 0) }
+        }
+        if (added > 0) {
+            synchronized(lock) { saveLocked() }
+        }
+        return added
+    }
+
     fun refreshAll(onProgress: (Int) -> Unit): Int {
         existsCache.clear()
         val uris = synchronized(lock) { treeUris.toList() }
-        var totalAdded = 0
+        var totalAdded = scanPublicDownloads(onProgress)
         for (u in uris) {
             try {
                 totalAdded += scanTreeUri(Uri.parse(u), onProgress)

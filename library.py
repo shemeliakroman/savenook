@@ -605,6 +605,90 @@ class Library:
         self.save()
         return added
 
+    def import_files(self, paths, ffmpeg, on_progress=None, cancel_event=None):
+        ffprobe = find_ffprobe(ffmpeg)
+        added = 0
+        scanned = 0
+        for path in (paths or []):
+            if cancel_event and cancel_event.is_set():
+                break
+            if not path or not os.path.isfile(path):
+                continue
+            ext_low = Path(path).suffix.lower()
+            if ext_low not in VIDEO_EXTS and ext_low not in AUDIO_EXTS:
+                continue
+            if path.lower().endswith(".part"):
+                continue
+            scanned += 1
+            norm_path = os.path.normpath(os.path.abspath(path))
+            iid = make_id(norm_path)
+            with self._lock:
+                existing = self._by_id.get(iid)
+                needs_meta = existing is None
+                needs_thumb = (
+                    existing is None
+                    or not existing.get("thumb")
+                    or not (self.thumbs_dir / existing["thumb"]).exists()
+                )
+            if not needs_meta and not needs_thumb:
+                continue
+            kind = "video" if ext_low in VIDEO_EXTS else "audio"
+            ext = ext_low.lstrip(".").upper()
+            if needs_meta:
+                try:
+                    st = os.stat(norm_path)
+                    size = st.st_size
+                    mtime = st.st_mtime
+                except OSError:
+                    continue
+                if size <= 0:
+                    continue
+                probed = probe_media(norm_path, ffprobe)
+                title = probed.get("title") or clean_title(norm_path)
+                channel = probed.get("artist") or ""
+                duration = probed.get("duration")
+                resolution = probed.get("resolution") or ""
+                url = probed.get("url")
+                if not url:
+                    vid = extract_yt_id(norm_path)
+                    if vid and _YT_ID_RE.search(Path(norm_path).stem):
+                        url = f"https://www.youtube.com/watch?v={vid}"
+                out_jpg = self.thumbs_dir / f"{iid}.jpg"
+                thumb_name = out_jpg.name if out_jpg.exists() else generate_thumb(
+                    norm_path, kind, out_jpg, ffmpeg, duration=duration
+                )
+                item = {
+                    "id": iid,
+                    "path": norm_path,
+                    "kind": kind,
+                    "title": title,
+                    "channel": channel,
+                    "duration": duration,
+                    "ext": ext,
+                    "resolution": resolution,
+                    "size": size,
+                    "url": url,
+                    "thumb": thumb_name,
+                    "added_at": mtime,
+                }
+                with self._lock:
+                    self._upsert_locked(item)
+                added += 1
+            else:
+                out_jpg = self.thumbs_dir / f"{iid}.jpg"
+                thumb_name = generate_thumb(
+                    norm_path, existing["kind"], out_jpg, ffmpeg, duration=existing.get("duration")
+                )
+                if thumb_name:
+                    with self._lock:
+                        existing["thumb"] = thumb_name
+            if on_progress:
+                on_progress(added, scanned)
+            if added > 0 and added % 15 == 0:
+                self.save()
+        self.save()
+        return added
+
     def refresh_all(self, ffmpeg, on_progress=None, cancel_event=None):
         missing = 0
         with self._lock:

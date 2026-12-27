@@ -137,7 +137,7 @@ data class UiState(
 
 class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
-    val libraryRepo = LibraryRepo(app)
+    val libraryRepo = LibraryRepo.getInstance(app)
 
     private val initialLangPref = prefs.getString("lang", I18n.LANG_AUTO)
         ?.takeIf { it == I18n.LANG_AUTO || I18n.LANGS.containsKey(it) }
@@ -338,6 +338,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         reloadLibraryState()
         refreshCacheSize()
         checkAppUpdate()
+        viewModelScope.launch(Dispatchers.IO) {
+            val recovered = runCatching { libraryRepo.scanPublicDownloads() }.getOrDefault(0)
+            if (recovered > 0) reloadLibraryState()
+        }
     }
 
     private fun connectMediaSession() {
@@ -798,7 +802,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (urls.size == 1) {
             val targetUrl = urls.first()
             previewJob = viewModelScope.launch(Dispatchers.IO) {
-                delay(240L)
+                delay(120L)
+                // Launch yt-dlp prefetch in parallel with fast oEmbed/OpenGraph preview
+                val pfJob = if (!PlatformResolver.isMusicResolverUrl(targetUrl) && !_ui.value.wholePlaylist) {
+                    launch { DownloadManager.prefetchUrl(targetUrl) }
+                } else null
                 val fp = PlatformResolver.fetchFastPreview(targetUrl)
                 if (fp != null) {
                     fp.spotify?.let { DownloadManager.cacheSpotifyCollection(targetUrl, it) }
@@ -819,9 +827,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         else cur.copy(previewLoading = false)
                     }
                 }
-                if (!PlatformResolver.isMusicResolverUrl(targetUrl) && !_ui.value.wholePlaylist) {
-                    DownloadManager.prefetchUrl(targetUrl)
-                }
+                pfJob?.join()
             }
         }
     }
@@ -1000,6 +1006,30 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             _ui.update { it.copy(scanningCount = 0) }
             libraryRepo.scanTreeUri(treeUri) { count ->
+                _ui.update { it.copy(scanningCount = count) }
+            }
+            _ui.update { it.copy(scanningCount = null) }
+            reloadLibraryState()
+        }
+    }
+
+    fun importFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _ui.update { it.copy(scanningCount = 0) }
+            libraryRepo.importDocumentUris(uris) { count ->
+                _ui.update { it.copy(scanningCount = count) }
+            }
+            _ui.update { it.copy(scanningCount = null) }
+            reloadLibraryState()
+        }
+    }
+
+    fun scanDeviceMedia(includeAudio: Boolean = true, includeVideo: Boolean = true) {
+        if (_ui.value.scanningCount != null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _ui.update { it.copy(scanningCount = 0) }
+            libraryRepo.scanDeviceMedia(includeAudio, includeVideo) { count ->
                 _ui.update { it.copy(scanningCount = count) }
             }
             _ui.update { it.copy(scanningCount = null) }
