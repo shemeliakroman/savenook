@@ -23,14 +23,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,6 +106,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -169,12 +178,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
 
 private const val KOFI_URL = "https://ko-fi.com/romashka12"
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
     private val isInPipState = mutableStateOf(false)
+    private var pendingApkInstallPath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -321,6 +332,44 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val unknownSourcesLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    val pending = pendingApkInstallPath
+                    if (pending != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())) {
+                        pendingApkInstallPath = null
+                        val f = File(pending)
+                        if (f.exists()) launchApkInstaller(f)
+                    }
+                }
+
+                LaunchedEffect(state.appUpdateReadyPath) {
+                    val path = state.appUpdateReadyPath ?: return@LaunchedEffect
+                    vm.consumeReadyUpdatePath()
+                    val apkFile = File(path)
+                    if (!apkFile.exists()) return@LaunchedEffect
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                        pendingApkInstallPath = path
+                        Toast.makeText(
+                            this@MainActivity,
+                            I18n.tr(state.lang, "app_upd_allow_install"),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName"),
+                        )
+                        unknownSourcesLauncher.launch(intent)
+                    } else {
+                        launchApkInstaller(apkFile)
+                    }
+                }
+
+                var lastPlayerItem by remember { mutableStateOf<MediaItem?>(null) }
+                LaunchedEffect(state.currentPlayerItem) {
+                    if (state.currentPlayerItem != null) lastPlayerItem = state.currentPlayerItem
+                }
+
                 Box(modifier = Modifier.fillMaxSize().background(palette.bg)) {
                     if (!isInPip) {
                         Scaffold(
@@ -330,6 +379,7 @@ class MainActivity : ComponentActivity() {
                                     state = state,
                                     palette = palette,
                                     onOpenSettings = { vm.setSettingsOpen(true) },
+                                    onOpenUpdate = vm::openAppUpdateDialog,
                                     onOpenSupport = {
                                         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KOFI_URL))) }
                                     },
@@ -337,7 +387,17 @@ class MainActivity : ComponentActivity() {
                             },
                             bottomBar = {
                                 Column(modifier = Modifier.navigationBarsPadding()) {
-                                    if (state.currentPlayerItem != null && !state.fullPlayerOpen) {
+                                    AnimatedVisibility(
+                                        visible = state.currentPlayerItem != null,
+                                        enter = slideInVertically(
+                                            initialOffsetY = { it },
+                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                        ) + fadeIn(tween(180)),
+                                        exit = slideOutVertically(
+                                            targetOffsetY = { it },
+                                            animationSpec = tween(180),
+                                        ) + fadeOut(tween(150)),
+                                    ) {
                                         InlineMiniPlayer(
                                             state = state,
                                             palette = palette,
@@ -420,34 +480,159 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (state.fullPlayerOpen && state.currentPlayerItem != null) {
-                        PlayerScreen(
-                            state = state,
-                            player = player,
-                            palette = palette,
-                            isInPipMode = isInPip,
-                            gesturesEnabled = state.gesturesEnabled,
-                            onClose = vm::closeFullPlayer,
-                            onEnterPip = ::enterVideoPip,
-                            onTogglePlayPause = vm::togglePlayPause,
-                            onSeekTo = vm::seekTo,
-                            onSeekBy = vm::seekBy,
-                            onStepQueue = vm::stepQueue,
-                            onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
-                            onSetSpeed = vm::setPlaybackSpeed,
-                            onTempSpeed = vm::setTemporarySpeed,
-                            onToggleSubs = vm::toggleSubtitles,
-                            onToggleAutoNext = vm::toggleAutoNext,
-                            onOpenExternal = ::openInExternalPlayer,
-                            onShare = ::shareMediaItem,
-                            onToggleShuffle = vm::toggleShuffle,
-                            onCycleRepeat = vm::cycleRepeatMode,
-                            onSetSleep = vm::setSleepTimer,
-                            onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
-                            onSelectEqPreset = vm::setEqPreset,
-                            onSetEqBand = vm::setEqBand,
-                            onSetBassBoost = vm::setBassBoost,
-                            onSelectAudioTrack = vm::selectAudioTrack,
+                    AnimatedVisibility(
+                        visible = state.fullPlayerOpen && state.currentPlayerItem != null,
+                        enter = slideInVertically(
+                            initialOffsetY = { it },
+                            animationSpec = spring(
+                                dampingRatio = 0.88f,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                        ) + fadeIn(tween(180)),
+                        exit = slideOutVertically(
+                            targetOffsetY = { it },
+                            animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        ) + fadeOut(tween(190)),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        val renderItem = state.currentPlayerItem ?: lastPlayerItem
+                        if (renderItem != null) {
+                            PlayerScreen(
+                                state = if (state.currentPlayerItem != null) state else state.copy(currentPlayerItem = renderItem),
+                                player = player,
+                                palette = palette,
+                                isInPipMode = isInPip,
+                                gesturesEnabled = state.gesturesEnabled,
+                                onClose = vm::closeFullPlayer,
+                                onEnterPip = ::enterVideoPip,
+                                onTogglePlayPause = vm::togglePlayPause,
+                                onSeekTo = vm::seekTo,
+                                onSeekBy = vm::seekBy,
+                                onStepQueue = vm::stepQueue,
+                                onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
+                                onSetSpeed = vm::setPlaybackSpeed,
+                                onTempSpeed = vm::setTemporarySpeed,
+                                onToggleSubs = vm::toggleSubtitles,
+                                onToggleAutoNext = vm::toggleAutoNext,
+                                onOpenExternal = ::openInExternalPlayer,
+                                onShare = ::shareMediaItem,
+                                onToggleShuffle = vm::toggleShuffle,
+                                onCycleRepeat = vm::cycleRepeatMode,
+                                onSetSleep = vm::setSleepTimer,
+                                onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
+                                onSelectEqPreset = vm::setEqPreset,
+                                onSetEqBand = vm::setEqBand,
+                                onSetBassBoost = vm::setBassBoost,
+                                onSelectAudioTrack = vm::selectAudioTrack,
+                            )
+                        }
+                    }
+
+                    val updTag = state.appUpdateTag
+                    if (state.appUpdateDialogOpen && updTag != null) {
+                        val updErr = state.appUpdateError
+                        AlertDialog(
+                            onDismissRequest = { if (!state.appUpdateDownloading) vm.dismissAppUpdateDialog() },
+                            containerColor = palette.card,
+                            titleContentColor = palette.textPrimary,
+                            textContentColor = palette.textMuted,
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = palette.accent)
+                                    Text(
+                                        text = I18n.tr(state.lang, "app_upd_title", "v" to updTag),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 17.sp,
+                                    )
+                                }
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    val sizeLabel = if (state.appUpdateApkSize > 0L) " · ${MainViewModel.formatSize(state.appUpdateApkSize)}" else ""
+                                    Text(
+                                        text = I18n.tr(state.lang, "app_upd_current", "cur" to BuildConfig.VERSION_NAME, "new" to updTag) + sizeLabel,
+                                        color = palette.textPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (state.appUpdateNotes.isNotBlank() && !state.appUpdateDownloading) {
+                                        val cleanNotes = remember(state.appUpdateNotes) {
+                                            state.appUpdateNotes
+                                                .lines()
+                                                .map { it.trim().removePrefix("#").removePrefix("#").removePrefix("#").trim() }
+                                                .filter { it.isNotBlank() && !it.startsWith("|") && !it.startsWith("---") }
+                                                .take(8)
+                                                .joinToString("\n")
+                                        }
+                                        if (cleanNotes.isNotBlank()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = palette.inputBg,
+                                                modifier = Modifier.fillMaxWidth(),
+                                            ) {
+                                                Text(
+                                                    text = cleanNotes,
+                                                    color = palette.textMuted,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 16.sp,
+                                                    maxLines = 8,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(10.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (state.appUpdateDownloading) {
+                                        Text(
+                                            text = I18n.tr(state.lang, "app_upd_downloading"),
+                                            color = palette.textPrimary,
+                                            fontSize = 12.5.sp,
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { state.appUpdateProgress.coerceIn(0f, 1f) },
+                                            color = palette.accent,
+                                            trackColor = palette.cardBorder,
+                                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)),
+                                        )
+                                        val pct = (state.appUpdateProgress * 100f).toInt().coerceIn(0, 100)
+                                        val dlStr = MainViewModel.formatSize(state.appUpdateDownloadedBytes)
+                                        val totStr = if (state.appUpdateTotalBytes > 0L) " / ${MainViewModel.formatSize(state.appUpdateTotalBytes)}" else ""
+                                        Text(
+                                            text = "$pct% · $dlStr$totStr",
+                                            color = palette.textMuted,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                    if (!updErr.isNullOrBlank()) {
+                                        Text(
+                                            text = updErr,
+                                            color = Color(0xFFFF6B6B),
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                if (!state.appUpdateDownloading) {
+                                    Button(
+                                        onClick = vm::startInAppUpdate,
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                    ) {
+                                        Text(I18n.tr(state.lang, "app_upd_now"), color = Color.White, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            },
+                            dismissButton = {
+                                if (state.appUpdateDownloading) {
+                                    TextButton(onClick = vm::cancelAppUpdateDownload) {
+                                        Text(I18n.tr(state.lang, "del_cancel"), color = Color(0xFFFF6B6B))
+                                    }
+                                } else {
+                                    TextButton(onClick = vm::dismissAppUpdateDialog) {
+                                        Text(I18n.tr(state.lang, "app_upd_later"), color = palette.textMuted)
+                                    }
+                                }
+                            },
                         )
                     }
 
@@ -636,6 +821,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun launchApkInstaller(apkFile: File) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.provider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        }.onFailure { err ->
+            Toast.makeText(
+                this,
+                I18n.tr(vm.ui.value.lang, "app_upd_dl_err", "err" to (err.message ?: "install")),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
     private fun shareMediaItem(item: MediaItem) {
         val uri = resolveShareableUri(item) ?: return
         val mime = LibraryRepo.mimeForExt(item.ext, item.kind)
@@ -655,9 +858,9 @@ private fun AppHeader(
     state: UiState,
     palette: AppPalette,
     onOpenSettings: () -> Unit,
+    onOpenUpdate: () -> Unit,
     onOpenSupport: () -> Unit,
 ) {
-    val context = LocalContext.current
     val previewRes = AppIconManager.ICONS.firstOrNull { it.id == state.iconId }?.previewResId
         ?: R.drawable.ic_preview_classic
 
@@ -678,11 +881,11 @@ private fun AppHeader(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("SaveNook", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                if (state.appUpdateTag != null && state.appUpdateUrl != null) {
+                if (state.appUpdateTag != null) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = palette.accent,
-                        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.appUpdateUrl))) } },
+                        onClick = onOpenUpdate,
                     ) {
                         Text(
                             text = I18n.tr(state.lang, "app_update", "v" to state.appUpdateTag),
@@ -1069,7 +1272,42 @@ private fun SettingsScreen(
                         }
                     }
 
-                    Text("SaveNook v${BuildConfig.VERSION_NAME} · GPL-3.0", color = palette.textMuted, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("SaveNook v${BuildConfig.VERSION_NAME} · GPL-3.0", color = palette.textMuted, fontSize = 12.sp)
+                        if (state.appUpdateTag != null) {
+                            Button(
+                                onClick = vm::openAppUpdateDialog,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = I18n.tr(state.lang, "app_upd_install_btn", "v" to state.appUpdateTag),
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { vm.checkAppUpdate(manual = true) },
+                                enabled = !state.appUpdateChecking,
+                                border = BorderStroke(1.dp, palette.cardBorder),
+                                shape = RoundedCornerShape(9.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = I18n.tr(state.lang, if (state.appUpdateChecking) "app_upd_checking" else "app_upd_check_btn"),
+                                    color = palette.textPrimary,
+                                    fontSize = 11.5.sp,
+                                )
+                            }
+                        }
+                    }
                     Button(
                         onClick = onOpenSupport,
                         colors = ButtonDefaults.buttonColors(containerColor = palette.kofiCoral),
@@ -2560,10 +2798,23 @@ private fun InlineMiniPlayer(
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var rawSwipeX by remember { mutableFloatStateOf(0f) }
-    val animSwipeX by animateFloatAsState(rawSwipeX, tween(140), label = "miniSwipe")
+    var rawDragUpY by remember { mutableFloatStateOf(0f) }
+    var isDraggingGesture by remember { mutableStateOf(false) }
+    val animSwipeX by animateFloatAsState(
+        targetValue = rawSwipeX,
+        animationSpec = if (isDraggingGesture) snap() else spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium),
+        label = "miniSwipeX",
+    )
+    val animDragUpY by animateFloatAsState(
+        targetValue = rawDragUpY,
+        animationSpec = if (isDraggingGesture) snap() else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "miniDragUpY",
+    )
     val curOnPrev by rememberUpdatedState(onPrev)
     val curOnNext by rememberUpdatedState(onNext)
+    val curOnExpand by rememberUpdatedState(onExpand)
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val expandThresholdPx = with(density) { 34.dp.toPx() }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
     val fraction = if (dragging) dragFraction else (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
@@ -2574,63 +2825,131 @@ private fun InlineMiniPlayer(
         color = palette.card,
         border = BorderStroke(1.dp, palette.cardBorder),
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                translationY = animDragUpY * 0.55f
+                val liftFrac = (-animDragUpY / 180f).coerceIn(0f, 1f)
+                scaleX = 1f + liftFrac * 0.025f
+                scaleY = 1f + liftFrac * 0.025f
+            },
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            // Swipe-up handle + unified drag zone (up = expand full player, left/right = skip track)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { translationX = animSwipeX * 0.45f }
                     .pointerInput(item.id) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { rawSwipeX = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                rawSwipeX = (rawSwipeX + dragAmount).coerceIn(-160f, 160f)
+                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical expand
+                        var accumX = 0f
+                        var accumY = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                axis = 0
+                                accumX = 0f
+                                accumY = 0f
+                                rawSwipeX = 0f
+                                rawDragUpY = 0f
+                                isDraggingGesture = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                accumX += dragAmount.x
+                                accumY += dragAmount.y
+                                if (axis == 0 && (abs(accumX) > 10f || abs(accumY) > 10f)) {
+                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                                }
+                                when (axis) {
+                                    1 -> {
+                                        change.consume()
+                                        isDraggingGesture = true
+                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-160f, 160f)
+                                    }
+                                    2 -> {
+                                        change.consume()
+                                        isDraggingGesture = true
+                                        rawDragUpY = (rawDragUpY + dragAmount.y).coerceIn(-180f, 16f)
+                                    }
+                                }
                             },
                             onDragEnd = {
-                                val dx = rawSwipeX
+                                when (axis) {
+                                    1 -> {
+                                        val dx = rawSwipeX
+                                        if (dx < -swipeThresholdPx) curOnNext()
+                                        else if (dx > swipeThresholdPx) curOnPrev()
+                                    }
+                                    2 -> {
+                                        if (rawDragUpY < -expandThresholdPx) curOnExpand()
+                                    }
+                                }
+                                isDraggingGesture = false
                                 rawSwipeX = 0f
-                                if (dx < -swipeThresholdPx) curOnNext()
-                                else if (dx > swipeThresholdPx) curOnPrev()
+                                rawDragUpY = 0f
+                                axis = 0
                             },
-                            onDragCancel = { rawSwipeX = 0f },
+                            onDragCancel = {
+                                isDraggingGesture = false
+                                rawSwipeX = 0f
+                                rawDragUpY = 0f
+                                axis = 0
+                            },
                         )
                     },
             ) {
                 Box(
-                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF111115)).clickable { onExpand() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onExpand() }
+                        .padding(top = 1.dp, bottom = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                        AsyncImage(model = File(item.thumbPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accent)
+                    Box(
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(palette.textMuted.copy(alpha = 0.38f))
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer { translationX = animSwipeX * 0.45f },
+                ) {
+                    Box(
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF111115)).clickable { onExpand() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (item.thumbPath != null && File(item.thumbPath).exists()) {
+                            AsyncImage(model = File(item.thumbPath), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accent)
+                        }
                     }
-                }
-                Spacer(Modifier.width(10.dp))
-                // Center tap = Pause / Resume; swipe left/right = Next / Prev
-                Column(modifier = Modifier.weight(1f).clickable { onTogglePlayPause() }) {
-                    Text(item.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "), color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = palette.textPrimary)
-                }
-                Surface(shape = CircleShape, color = palette.accent, onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    // Center tap = Pause / Resume; swipe left/right = Next / Prev; swipe up = Expand
+                    Column(modifier = Modifier.weight(1f).clickable { onTogglePlayPause() }) {
+                        Text(item.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(listOfNotNull(item.channel.takeIf { it.isNotBlank() }, item.ext).joinToString(" · "), color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                }
-                IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = palette.textPrimary)
-                }
-                IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.OpenInFull, contentDescription = "Expand", tint = palette.textMuted, modifier = Modifier.size(17.dp))
-                }
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onPrev, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = palette.textPrimary)
+                    }
+                    Surface(shape = CircleShape, color = palette.accent, onClick = onTogglePlayPause, modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = palette.textPrimary)
+                    }
+                    IconButton(onClick = onExpand, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.OpenInFull, contentDescription = "Expand", tint = palette.textMuted, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

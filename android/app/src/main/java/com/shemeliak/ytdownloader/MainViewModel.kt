@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -17,6 +18,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -120,6 +122,18 @@ data class UiState(
     val queue: List<QueuedDownload> = emptyList(),
     val appUpdateTag: String? = null,
     val appUpdateUrl: String? = null,
+    val appUpdateApkUrl: String? = null,
+    val appUpdateApkName: String? = null,
+    val appUpdateApkSize: Long = 0L,
+    val appUpdateNotes: String = "",
+    val appUpdateDialogOpen: Boolean = false,
+    val appUpdateChecking: Boolean = false,
+    val appUpdateDownloading: Boolean = false,
+    val appUpdateProgress: Float = 0f,
+    val appUpdateDownloadedBytes: Long = 0L,
+    val appUpdateTotalBytes: Long = 0L,
+    val appUpdateError: String? = null,
+    val appUpdateReadyPath: String? = null,
     // Library
     val libFilter: String = "all",
     val libQuery: String = "",
@@ -205,6 +219,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private var previewJob: Job? = null
     private var searchJob: Job? = null
+    private var appUpdateJob: Job? = null
     private var autoModeUrl: String? = null
     private var lastSavedPosMs = 0L
     private var listenAccumMs = 0L
@@ -459,21 +474,238 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun checkAppUpdate() {
+    fun checkAppUpdate(manual: Boolean = false) {
+        if (_ui.value.appUpdateChecking) return
+        if (manual) _ui.update { it.copy(appUpdateChecking = true) }
         viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
+            val ok = runCatching {
                 val conn = (URL("https://api.github.com/repos/shemeliakroman/savenook/releases/latest")
                     .openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 7000
-                    readTimeout = 7000
+                    connectTimeout = 8000
+                    readTimeout = 8000
                     setRequestProperty("User-Agent", "SaveNook/${BuildConfig.VERSION_NAME}")
                 }
-                if (conn.responseCode !in 200..299) return@runCatching
-                val json = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                if (conn.responseCode !in 200..299) {
+                    conn.disconnect()
+                    throw IllegalStateException("HTTP ${conn.responseCode}")
+                }
+                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                conn.disconnect()
+                val json = JSONObject(text)
                 val tag = json.optString("tag_name", "").trim()
                 val htmlUrl = json.optString("html_url", "").trim()
-                if (tag.isNotBlank() && htmlUrl.isNotBlank() && isNewerVersion(tag, BuildConfig.VERSION_NAME)) {
-                    _ui.update { it.copy(appUpdateTag = tag, appUpdateUrl = htmlUrl) }
+                val body = json.optString("body", "").trim()
+
+                val isArm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
+                val assets = json.optJSONArray("assets")
+                var arm64Asset: Triple<String, String, Long>? = null
+                var univAsset: Triple<String, String, Long>? = null
+                var anyApkAsset: Triple<String, String, Long>? = null
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name", "")
+                        val dlUrl = a.optString("browser_download_url", "")
+                        val sz = a.optLong("size", 0L)
+                        if (name.endsWith(".apk", ignoreCase = true) && dlUrl.isNotBlank()) {
+                            val t3 = Triple(name, dlUrl, sz)
+                            if (name.contains("arm64", ignoreCase = true)) arm64Asset = t3
+                            else if (name.equals("SaveNook.apk", ignoreCase = true)) univAsset = t3
+                            if (anyApkAsset == null) anyApkAsset = t3
+                        }
+                    }
+                }
+                val chosen = if (isArm64) (arm64Asset ?: univAsset ?: anyApkAsset) else (univAsset ?: anyApkAsset)
+
+                if (tag.isNotBlank() && isNewerVersion(tag, BuildConfig.VERSION_NAME)) {
+                    _ui.update {
+                        it.copy(
+                            appUpdateTag = tag,
+                            appUpdateUrl = htmlUrl.ifBlank { null },
+                            appUpdateApkName = chosen?.first,
+                            appUpdateApkUrl = chosen?.second,
+                            appUpdateApkSize = chosen?.third ?: 0L,
+                            appUpdateNotes = body,
+                            appUpdateChecking = false,
+                            appUpdateError = null,
+                            appUpdateDialogOpen = if (manual) true else it.appUpdateDialogOpen,
+                        )
+                    }
+                } else {
+                    _ui.update {
+                        it.copy(
+                            appUpdateChecking = false,
+                            toastMessage = if (manual) I18n.tr(it.lang, "app_upd_latest", "v" to BuildConfig.VERSION_NAME) else it.toastMessage,
+                        )
+                    }
+                }
+            }
+            if (ok.isFailure) {
+                _ui.update {
+                    it.copy(
+                        appUpdateChecking = false,
+                        toastMessage = if (manual) I18n.tr(it.lang, "app_upd_check_err") else it.toastMessage,
+                    )
+                }
+            }
+        }
+    }
+
+    fun openAppUpdateDialog() {
+        _ui.update { it.copy(appUpdateDialogOpen = true, appUpdateError = null) }
+    }
+
+    fun dismissAppUpdateDialog() {
+        if (_ui.value.appUpdateDownloading) return
+        _ui.update { it.copy(appUpdateDialogOpen = false, appUpdateError = null) }
+    }
+
+    fun cancelAppUpdateDownload() {
+        appUpdateJob?.cancel()
+        appUpdateJob = null
+        _ui.update {
+            it.copy(
+                appUpdateDownloading = false,
+                appUpdateProgress = 0f,
+                appUpdateDownloadedBytes = 0L,
+                appUpdateError = null,
+                appUpdateDialogOpen = false,
+            )
+        }
+    }
+
+    fun consumeReadyUpdatePath() {
+        _ui.update { it.copy(appUpdateReadyPath = null) }
+    }
+
+    fun startInAppUpdate() {
+        val st = _ui.value
+        if (st.appUpdateDownloading) return
+        val apkUrl = st.appUpdateApkUrl
+        val apkName = (st.appUpdateApkName ?: "SaveNook-update.apk").replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        if (apkUrl.isNullOrBlank()) {
+            _ui.update { it.copy(appUpdateError = I18n.tr(it.lang, "app_upd_no_asset")) }
+            return
+        }
+
+        val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
+        val finalFile = File(updatesDir, "${st.appUpdateTag ?: "new"}_$apkName")
+        // If already downloaded & valid APK, launch installer immediately
+        if (finalFile.exists() && finalFile.length() > 1_000_000L &&
+            (st.appUpdateApkSize <= 0L || finalFile.length() == st.appUpdateApkSize)
+        ) {
+            _ui.update { it.copy(appUpdateReadyPath = finalFile.absolutePath) }
+            return
+        }
+
+        _ui.update {
+            it.copy(
+                appUpdateDownloading = true,
+                appUpdateProgress = 0f,
+                appUpdateDownloadedBytes = 0L,
+                appUpdateTotalBytes = st.appUpdateApkSize,
+                appUpdateError = null,
+            )
+        }
+
+        appUpdateJob?.cancel()
+        appUpdateJob = viewModelScope.launch(Dispatchers.IO) {
+            val tmpFile = File(updatesDir, "$apkName.tmp")
+            try {
+                // Remove stale cached APKs
+                updatesDir.listFiles()?.forEach { f ->
+                    if (f.name != finalFile.name) runCatching { f.delete() }
+                }
+                var currentUrl = apkUrl
+                var conn: HttpURLConnection? = null
+                for (hop in 0..6) {
+                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        setRequestProperty("User-Agent", "SaveNook/${BuildConfig.VERSION_NAME}")
+                        setRequestProperty("Accept", "application/octet-stream")
+                    }
+                    val code = c.responseCode
+                    if (code in 300..399) {
+                        val loc = c.getHeaderField("Location")
+                        c.disconnect()
+                        if (loc.isNullOrBlank()) throw IllegalStateException("Redirect missing Location")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                    } else {
+                        conn = c
+                        break
+                    }
+                }
+                val activeConn = conn ?: throw IllegalStateException("Too many redirects")
+                try {
+                    if (activeConn.responseCode !in 200..299) {
+                        throw IllegalStateException("HTTP ${activeConn.responseCode}")
+                    }
+                    val total = activeConn.contentLengthLong.takeIf { it > 0L } ?: st.appUpdateApkSize
+                    var downloaded = 0L
+                    var lastEmit = 0L
+                    activeConn.inputStream.buffered(32 * 1024).use { input ->
+                        tmpFile.outputStream().buffered(32 * 1024).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            while (true) {
+                                if (!isActive) throw CancellationException()
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                output.write(buf, 0, n)
+                                downloaded += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmit >= 120L) {
+                                    lastEmit = now
+                                    val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                                    _ui.update {
+                                        it.copy(
+                                            appUpdateProgress = frac,
+                                            appUpdateDownloadedBytes = downloaded,
+                                            appUpdateTotalBytes = total,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Sanity check: must be >1MB and start with ZIP/APK magic header (PK\x03\x04)
+                    if (tmpFile.length() < 1_000_000L) {
+                        throw IllegalStateException("Incomplete APK (${tmpFile.length()} B)")
+                    }
+                    val header = ByteArray(4)
+                    tmpFile.inputStream().use { it.read(header) }
+                    if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+                        throw IllegalStateException("Invalid APK signature")
+                    }
+                    if (finalFile.exists()) finalFile.delete()
+                    if (!tmpFile.renameTo(finalFile)) {
+                        tmpFile.copyTo(finalFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+                    _ui.update {
+                        it.copy(
+                            appUpdateDownloading = false,
+                            appUpdateProgress = 1f,
+                            appUpdateDownloadedBytes = finalFile.length(),
+                            appUpdateTotalBytes = finalFile.length(),
+                            appUpdateReadyPath = finalFile.absolutePath,
+                        )
+                    }
+                } finally {
+                    activeConn.disconnect()
+                }
+            } catch (e: CancellationException) {
+                runCatching { tmpFile.delete() }
+                throw e
+            } catch (e: Exception) {
+                runCatching { tmpFile.delete() }
+                _ui.update {
+                    it.copy(
+                        appUpdateDownloading = false,
+                        appUpdateProgress = 0f,
+                        appUpdateError = I18n.tr(it.lang, "app_upd_dl_err", "err" to (e.message ?: "error")),
+                    )
                 }
             }
         }

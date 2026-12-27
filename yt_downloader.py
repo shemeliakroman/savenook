@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -35,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.2.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -532,7 +533,8 @@ class App(ctk.CTk):
         self.thumb_img = None
         self.url_prefix = ""
         self.upd_state = ("loading", YTDLP_VERSION)
-        self.app_update = None  # (tag, html_url)
+        self.app_update = None  # dict: tag, html_url, exe_url, exe_size, notes
+        self._app_upd_dlg = None
         self.show_btn_visible = False
 
         # Queue, search, trim, tray & DnD state
@@ -855,7 +857,7 @@ class App(ctk.CTk):
             foot, text="", height=24, width=10, corner_radius=6,
             fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff",
             font=self._font(11, "bold"),
-            command=lambda: self.app_update and webbrowser.open(self.app_update[1]),
+            command=self._open_app_update_dlg,
         )
         self.upd_btn = ctk.CTkButton(
             foot, text=t("upd_btn", v=YTDLP_VERSION), height=24, width=10,
@@ -2343,7 +2345,29 @@ class App(ctk.CTk):
             t_data, text=t("clear_cache"), height=32, corner_radius=8,
             fg_color=CARD2, hover_color=HOVER, text_color=TEXT, command=_do_clear_cache,
         ).pack(anchor="w", padx=12, pady=(0, 12))
-        ctk.CTkLabel(t_data, text=t("about_label", v=APP_VERSION), font=self._font(12, "bold"), text_color=TEXT).pack(anchor="w", padx=12, pady=(2, 6))
+        about_row = ctk.CTkFrame(t_data, fg_color="transparent")
+        about_row.pack(fill="x", padx=12, pady=(2, 8))
+        ctk.CTkLabel(about_row, text=t("about_label", v=APP_VERSION), font=self._font(12, "bold"), text_color=TEXT).pack(side="left")
+
+        def _on_check_or_upd():
+            if self.app_update:
+                self._open_app_update_dlg()
+            else:
+                upd_app_btn.configure(state="disabled", text=t("app_upd_checking"))
+                self._check_app_update(manual=True, on_done_widget=upd_app_btn)
+
+        upd_app_btn = ctk.CTkButton(
+            about_row,
+            text=(t("app_upd_install_btn", v=self.app_update["tag"]) if self.app_update else t("app_upd_check_btn")),
+            height=28, corner_radius=8,
+            fg_color=(ACCENT if self.app_update else CARD2),
+            hover_color=(ACCENT_HOVER if self.app_update else HOVER),
+            text_color=("#ffffff" if self.app_update else TEXT),
+            font=self._font(11, "bold" if self.app_update else "normal"),
+            command=_on_check_or_upd,
+        )
+        upd_app_btn.pack(side="right")
+
         ctk.CTkButton(
             t_data, text=t("support"), height=34, corner_radius=9,
             fg_color=KOFI_COLOR, hover_color=KOFI_HOVER, text_color="#ffffff",
@@ -2746,7 +2770,7 @@ class App(ctk.CTk):
 
     def _render_app_update(self):
         if self.app_update:
-            tag, _ = self.app_update
+            tag = self.app_update["tag"]
             self.app_upd_btn.configure(text=t("app_update", v=tag))
             self.app_upd_btn.grid(row=0, column=2, padx=(4, 6))
         else:
@@ -3696,18 +3720,262 @@ class App(ctk.CTk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _check_app_update(self):
+    def _check_app_update(self, manual=False, on_done_widget=None):
         def work():
             try:
                 data = json.loads(http_get(f"https://api.github.com/repos/{REPO}/releases/latest", 10))
-                tag = data.get("tag_name", "")
-                html_url = data.get("html_url", "")
-                if tag and html_url and ver_tuple(tag) > ver_tuple(APP_VERSION):
-                    self.msgs.put(("app_update", (tag, html_url)))
-            except Exception:
-                pass
+                tag = (data.get("tag_name") or "").strip()
+                html_url = (data.get("html_url") or "").strip()
+                notes = (data.get("body") or "").strip()
+                exe_url = ""
+                exe_size = 0
+                for a in data.get("assets") or []:
+                    name = (a.get("name") or "").lower()
+                    dl = (a.get("browser_download_url") or "").strip()
+                    if name.endswith(".exe") and dl:
+                        exe_url = dl
+                        exe_size = int(a.get("size") or 0)
+                        if name == "savenook.exe":
+                            break
+                if tag and ver_tuple(tag) > ver_tuple(APP_VERSION):
+                    info = {
+                        "tag": tag,
+                        "html_url": html_url,
+                        "exe_url": exe_url,
+                        "exe_size": exe_size,
+                        "notes": notes,
+                    }
+                    self.msgs.put(("app_update", (info, manual, on_done_widget)))
+                elif manual:
+                    self.msgs.put(("app_update_none", (None, on_done_widget)))
+            except Exception as e:
+                if manual:
+                    self.msgs.put(("app_update_none", (str(e), on_done_widget)))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _open_app_update_dlg(self):
+        info = self.app_update
+        if not info:
+            return
+        if self._app_upd_dlg and self._app_upd_dlg.winfo_exists():
+            self._app_upd_dlg.lift()
+            self._app_upd_dlg.focus_force()
+            return
+
+        dlg = ctk.CTkToplevel(self, fg_color=BG)
+        self._app_upd_dlg = dlg
+        dlg.title(t("app_upd_title", v=info["tag"]))
+        dlg.geometry("460x310")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+
+        tag = info["tag"]
+        exe_url = info.get("exe_url") or ""
+        exe_size = int(info.get("exe_size") or 0)
+        size_txt = f" · {fmt_bytes(exe_size)}" if exe_size > 0 else ""
+
+        ctk.CTkLabel(
+            dlg, text=f"⬇  {t('app_upd_title', v=tag)}",
+            font=self._font(16, "bold"), text_color=TEXT,
+        ).pack(anchor="w", padx=18, pady=(16, 4))
+        ctk.CTkLabel(
+            dlg, text=t("app_upd_current", cur=APP_VERSION, new=tag) + size_txt,
+            font=self._font(12.5), text_color=MUTED,
+        ).pack(anchor="w", padx=18, pady=(0, 8))
+
+        raw_lines = [
+            ln.strip().lstrip("#").strip()
+            for ln in (info.get("notes") or "").splitlines()
+            if ln.strip() and not ln.strip().startswith("|") and not ln.strip().startswith("---")
+        ]
+        notes_preview = "\n".join(raw_lines[:6])
+        if notes_preview:
+            box = ctk.CTkTextbox(
+                dlg, height=96, corner_radius=10, fg_color=CARD2,
+                text_color=TEXT, font=self._font(11.5), wrap="word",
+            )
+            box.pack(fill="x", padx=18, pady=(0, 10))
+            box.insert("1.0", notes_preview)
+            box.configure(state="disabled")
+
+        prog = ctk.CTkProgressBar(dlg, height=10, corner_radius=5, fg_color=CARD2, progress_color=ACCENT)
+        prog.pack(fill="x", padx=18, pady=(4, 4))
+        prog.set(0)
+
+        status_lbl = ctk.CTkLabel(dlg, text="", font=self._font(11.5), text_color=MUTED, anchor="w")
+        status_lbl.pack(fill="x", padx=18, pady=(0, 10))
+
+        btn_row = ctk.CTkFrame(dlg, fg_color="transparent")
+        btn_row.pack(fill="x", padx=18, pady=(0, 14))
+
+        cancel_evt = threading.Event()
+        upd_q = queue.Queue()
+        downloading = {"v": False}
+
+        def _on_close_dlg():
+            cancel_evt.set()
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", _on_close_dlg)
+
+        def _apply_downloaded_exe(tmp_exe):
+            if getattr(sys, "frozen", False) and os.name == "nt":
+                cur_exe = os.path.abspath(sys.executable)
+                bat_path = os.path.join(tempfile.gettempdir(), "savenook_apply_update.bat")
+                bat_code = (
+                    "@echo off\r\n"
+                    "chcp 65001 >nul\r\n"
+                    f'set "SRC={tmp_exe}"\r\n'
+                    f'set "DST={cur_exe}"\r\n'
+                    "set /a tries=0\r\n"
+                    ":retry\r\n"
+                    "timeout /t 1 /nobreak >nul\r\n"
+                    'copy /Y "%SRC%" "%DST%" >nul 2>&1\r\n'
+                    "if errorlevel 1 (\r\n"
+                    "  set /a tries+=1\r\n"
+                    "  if %tries% LSS 30 goto retry\r\n"
+                    '  start "" "%SRC%"\r\n'
+                    '  del "%~f0"\r\n'
+                    "  exit /b\r\n"
+                    ")\r\n"
+                    'del /F /Q "%SRC%" >nul 2>&1\r\n'
+                    'set "_MEIPASS="\r\n'
+                    'set "_MEIPASS2="\r\n'
+                    'set "_PYI_APPLICATION_HOME_DIR="\r\n'
+                    'set "_PYI_ARCHIVE_FILE="\r\n'
+                    'set "_PYI_PARENT_PROCESS_LEVEL="\r\n'
+                    'set "_PYI_SPLASH_IPC="\r\n'
+                    'start "" "%DST%"\r\n'
+                    'del "%~f0"\r\n'
+                )
+                with open(bat_path, "w", encoding="utf-8", newline="") as f:
+                    f.write(bat_code)
+                flags = NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                subprocess.Popen(["cmd.exe", "/c", bat_path], creationflags=flags, close_fds=True)
+                if dlg.winfo_exists():
+                    dlg.destroy()
+                self.after(120, lambda: self._on_close(force_exit=True))
+            else:
+                out_dir = self.folder_var.get().strip() or DEFAULTS["folder"]
+                os.makedirs(out_dir, exist_ok=True)
+                dst = os.path.join(out_dir, f"SaveNook-{tag}.exe")
+                shutil.move(tmp_exe, dst)
+                if dlg.winfo_exists():
+                    dlg.destroy()
+                messagebox.showinfo(APP_NAME, t("app_upd_saved_dev", path=dst))
+                try:
+                    subprocess.Popen(["explorer", "/select,", dst])
+                except Exception:
+                    pass
+
+        def _poll_upd():
+            if not dlg.winfo_exists():
+                return
+            try:
+                while True:
+                    ev, payload = upd_q.get_nowait()
+                    if ev == "prog":
+                        frac, done_b, tot_b = payload
+                        prog.set(frac)
+                        pct = int(frac * 100)
+                        tot_s = f" / {fmt_bytes(tot_b)}" if tot_b > 0 else ""
+                        status_lbl.configure(text=f"{t('app_upd_downloading')}  {pct}% · {fmt_bytes(done_b)}{tot_s}", text_color=TEXT)
+                    elif ev == "done":
+                        prog.set(1.0)
+                        status_lbl.configure(text=t("app_upd_restarting"), text_color=OK_COL)
+                        dlg.after(350, lambda p=payload: _apply_downloaded_exe(p))
+                        return
+                    elif ev == "err":
+                        downloading["v"] = False
+                        upd_btn.configure(state="normal")
+                        later_btn.configure(text=t("app_upd_later"))
+                        status_lbl.configure(text=t("app_upd_dl_err", err=payload), text_color=ERR_COL)
+                        return
+                    elif ev == "cancelled":
+                        downloading["v"] = False
+                        return
+            except queue.Empty:
+                pass
+            if downloading["v"]:
+                dlg.after(80, _poll_upd)
+
+        def _start_dl():
+            if downloading["v"]:
+                return
+            if not exe_url:
+                status_lbl.configure(text=t("app_upd_no_asset"), text_color=WARN_COL)
+                return
+            downloading["v"] = True
+            cancel_evt.clear()
+            upd_btn.configure(state="disabled")
+            later_btn.configure(text=t("del_cancel"))
+            status_lbl.configure(text=t("app_upd_downloading"), text_color=TEXT)
+
+            def _worker():
+                safe_tag = re.sub(r"[^a-zA-Z0-9._-]", "_", tag)
+                tmp_exe = os.path.join(tempfile.gettempdir(), f"SaveNook_update_{safe_tag}.exe")
+                try:
+                    req = urllib.request.Request(
+                        exe_url,
+                        headers={"User-Agent": f"{APP_NAME}/{APP_VERSION}", "Accept": "application/octet-stream"},
+                    )
+                    with urllib.request.urlopen(req, timeout=30) as resp:
+                        hdr_len = resp.headers.get("Content-Length")
+                        tot = int(hdr_len) if hdr_len and hdr_len.isdigit() else exe_size
+                        done = 0
+                        last_t = 0.0
+                        with open(tmp_exe, "wb") as out:
+                            while True:
+                                if cancel_evt.is_set():
+                                    raise InterruptedError("cancelled")
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    break
+                                out.write(chunk)
+                                done += len(chunk)
+                                now_t = time.monotonic()
+                                if now_t - last_t >= 0.1:
+                                    last_t = now_t
+                                    frac = min(1.0, done / tot) if tot > 0 else 0.0
+                                    upd_q.put(("prog", (frac, done, tot)))
+                    if os.path.getsize(tmp_exe) < 1_000_000:
+                        raise ValueError("Incomplete download")
+                    with open(tmp_exe, "rb") as f:
+                        if f.read(2) != b"MZ":
+                            raise ValueError("Invalid executable file")
+                    upd_q.put(("done", tmp_exe))
+                except InterruptedError:
+                    try:
+                        os.remove(tmp_exe)
+                    except OSError:
+                        pass
+                    upd_q.put(("cancelled", None))
+                except Exception as exc:
+                    try:
+                        os.remove(tmp_exe)
+                    except OSError:
+                        pass
+                    upd_q.put(("err", str(exc)[:140]))
+
+            threading.Thread(target=_worker, daemon=True).start()
+            dlg.after(80, _poll_upd)
+
+        upd_btn = ctk.CTkButton(
+            btn_row, text=t("app_upd_now"), height=36, corner_radius=9,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff",
+            font=self._font(12.5, "bold"), command=_start_dl,
+        )
+        upd_btn.pack(side="right")
+
+        later_btn = ctk.CTkButton(
+            btn_row, text=t("app_upd_later"), height=36, width=100, corner_radius=9,
+            fg_color=CARD2, hover_color=HOVER, text_color=TEXT,
+            font=self._font(12), command=_on_close_dlg,
+        )
+        later_btn.pack(side="right", padx=(0, 8))
 
     # ------------------------------------------------------------ message loop
     def _poll(self):
@@ -3821,8 +4089,26 @@ class App(ctk.CTk):
                     self.install_btn.configure(state="normal", text=t("install"))
                     self._refresh_tools()
                 elif kind == "app_update":
-                    self.app_update = data
+                    info, manual, btn_w = data
+                    self.app_update = info
                     self._render_app_update()
+                    if btn_w is not None and btn_w.winfo_exists():
+                        btn_w.configure(
+                            state="normal",
+                            text=t("app_upd_install_btn", v=info["tag"]),
+                            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#ffffff",
+                        )
+                    if manual and not self._autotest:
+                        self._open_app_update_dlg()
+                elif kind == "app_update_none":
+                    err, btn_w = data
+                    if btn_w is not None and btn_w.winfo_exists():
+                        btn_w.configure(state="normal", text=t("app_upd_check_btn"))
+                    if not self._autotest:
+                        if err:
+                            messagebox.showwarning(APP_NAME, t("app_upd_check_err"))
+                        else:
+                            messagebox.showinfo(APP_NAME, t("app_upd_latest", v=APP_VERSION))
                 elif kind == "upd":
                     state, val, manual = data
                     if not self._autotest:

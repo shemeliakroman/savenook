@@ -1,8 +1,11 @@
 package com.shemeliak.ytdownloader
 
 import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
 import android.media.AudioManager
@@ -10,14 +13,18 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -45,11 +52,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -95,6 +106,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -105,6 +117,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -402,13 +415,35 @@ fun PlayerScreen(
     var trackMenuOpen by remember { mutableStateOf(false) }
     var forcedLandscape by remember { mutableStateOf(false) }
 
-    // Audio swipe-to-skip animation state
+    // Audio swipe-to-skip & interactive swipe-down-to-collapse state
     var rawSwipeX by remember { mutableFloatStateOf(0f) }
+    var isSwipeXDragging by remember { mutableStateOf(false) }
     val animSwipeX by animateFloatAsState(
         targetValue = rawSwipeX,
-        animationSpec = tween(160),
+        animationSpec = if (isSwipeXDragging) snap() else spring(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMedium,
+        ),
         label = "swipeX",
     )
+
+    var rawDismissY by remember { mutableFloatStateOf(0f) }
+    var isDismissDragging by remember { mutableStateOf(false) }
+    val animDismissY by animateFloatAsState(
+        targetValue = rawDismissY,
+        animationSpec = if (isDismissDragging) snap() else spring(
+            dampingRatio = 0.84f,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "dismissY",
+    )
+
+    val curOnClose by rememberUpdatedState(onClose)
+    val curOnStepQueue by rememberUpdatedState(onStepQueue)
+    val curOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
+    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(480f) }
+    val dismissThresholdPx = with(density) { 105.dp.toPx() }
+    val flingStepPx = with(density) { 18.dp.toPx() }
 
     // Dynamic ambient glow color extracted from artwork (#1)
     var targetGlow by remember { mutableStateOf(accent) }
@@ -462,11 +497,52 @@ fun PlayerScreen(
 
     val audioMgr = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVol = remember { audioMgr.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    var volumeFraction by remember {
+        mutableFloatStateOf(audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat())
+    }
+    var lastNonZeroVol by remember { mutableFloatStateOf(volumeFraction.coerceAtLeast(0.4f)) }
+    var draggingVolume by remember { mutableStateOf(false) }
+
+    DisposableEffect(context, audioMgr, maxVol) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (!draggingVolume) {
+                    val cur = audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()
+                    volumeFraction = cur.coerceIn(0f, 1f)
+                    if (cur > 0.01f) lastNonZeroVol = cur
+                }
+            }
+        }
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
     val swipeThresholdPx = with(density) { 68.dp.toPx() }
+    val dismissFrac = (animDismissY / screenHeightPx).coerceIn(0f, 1f)
+    val backdropAlpha = if (animDismissY > 1f) (1f - dismissFrac * 0.85f).coerceIn(0f, 0.72f) else 0f
+    val sheetCorner = (dismissFrac * 32f).dp
+    val sheetScale = 1f - dismissFrac * 0.055f
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = backdropAlpha))
+    ) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = animDismissY
+                scaleX = sheetScale
+                scaleY = sheetScale
+                if (animDismissY > 1f) {
+                    shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner)
+                    clip = true
+                }
+            }
             .background(Color(0xFF0A0A0E))
             .pointerInput(gesturesEnabled, item.kind, isInPipMode, state.playbackSpeed) {
                 if (isInPipMode || isAudio) return@pointerInput
@@ -563,7 +639,7 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            // Dynamic Ambient Glow Background (#1) + Audio center zone with swipe left/right & center tap play/pause
+            // Dynamic Ambient Glow Background + unified axis-locked swipe (left/right = skip, down = smooth collapse, tap = play/pause)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -579,26 +655,74 @@ fun PlayerScreen(
                     )
                     .pointerInput(item.id) {
                         detectTapGestures(
-                            onTap = { onTogglePlayPause() },
+                            onTap = { curOnTogglePlayPause() },
                         )
                     }
                     .pointerInput(item.id) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { rawSwipeX = 0f },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                rawSwipeX = (rawSwipeX + dragAmount).coerceIn(-220f, 220f)
-                            },
-                            onDragEnd = {
-                                val dx = rawSwipeX
+                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical collapse
+                        var accumX = 0f
+                        var accumY = 0f
+                        var lastDy = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                axis = 0
+                                accumX = 0f
+                                accumY = 0f
+                                lastDy = 0f
                                 rawSwipeX = 0f
-                                if (dx < -swipeThresholdPx) {
-                                    onStepQueue(1)
-                                } else if (dx > swipeThresholdPx) {
-                                    onStepQueue(-1)
+                                isSwipeXDragging = false
+                                isDismissDragging = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                accumX += dragAmount.x
+                                accumY += dragAmount.y
+                                if (axis == 0 && (abs(accumX) > 10f || abs(accumY) > 10f)) {
+                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                                }
+                                when (axis) {
+                                    1 -> {
+                                        change.consume()
+                                        isSwipeXDragging = true
+                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-220f, 220f)
+                                    }
+                                    2 -> {
+                                        change.consume()
+                                        isDismissDragging = true
+                                        lastDy = dragAmount.y
+                                        rawDismissY = (rawDismissY + dragAmount.y).coerceAtLeast(0f)
+                                    }
                                 }
                             },
-                            onDragCancel = { rawSwipeX = 0f },
+                            onDragEnd = {
+                                when (axis) {
+                                    1 -> {
+                                        val dx = rawSwipeX
+                                        isSwipeXDragging = false
+                                        rawSwipeX = 0f
+                                        if (dx < -swipeThresholdPx) {
+                                            curOnStepQueue(1)
+                                        } else if (dx > swipeThresholdPx) {
+                                            curOnStepQueue(-1)
+                                        }
+                                    }
+                                    2 -> {
+                                        isDismissDragging = false
+                                        if (rawDismissY > dismissThresholdPx || (rawDismissY > 36f && lastDy > flingStepPx)) {
+                                            curOnClose()
+                                        } else {
+                                            rawDismissY = 0f
+                                        }
+                                    }
+                                }
+                                axis = 0
+                            },
+                            onDragCancel = {
+                                isSwipeXDragging = false
+                                isDismissDragging = false
+                                rawSwipeX = 0f
+                                rawDismissY = 0f
+                                axis = 0
+                            },
                         )
                     }
             ) {
@@ -607,10 +731,10 @@ fun PlayerScreen(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
-                            center = Offset(size.width / 2f, size.height * 0.38f),
+                            center = Offset(size.width / 2f, size.height * 0.36f),
                             radius = size.minDimension * 0.72f,
                         ),
-                        center = Offset(size.width / 2f, size.height * 0.38f),
+                        center = Offset(size.width / 2f, size.height * 0.36f),
                         radius = size.minDimension * 0.72f,
                     )
                 }
@@ -621,7 +745,7 @@ fun PlayerScreen(
                         .statusBarsPadding()
                         .displayCutoutPadding()
                         .navigationBarsPadding()
-                        .padding(top = 64.dp, bottom = 220.dp, start = 28.dp, end = 28.dp)
+                        .padding(top = 74.dp, bottom = 268.dp, start = 28.dp, end = 28.dp)
                         .graphicsLayer {
                             translationX = animSwipeX * 0.55f
                             alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
@@ -631,7 +755,7 @@ fun PlayerScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(252.dp)
+                            .size(236.dp)
                             .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowColor, spotColor = glowColor)
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color(0xFF23232B)),
@@ -703,19 +827,69 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Top bar lowered safely below camera cutout & status bar
-                Row(
+                // Top bar lowered safely below camera cutout & status bar (+ swipe-down handle in audio mode)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                         .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.76f), Color.Transparent)))
                         .statusBarsPadding()
                         .displayCutoutPadding()
-                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
+                        .then(
+                            if (isAudio) {
+                                Modifier.pointerInput(item.id) {
+                                    var lastDy = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            lastDy = 0f
+                                            isDismissDragging = true
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            lastDy = dragAmount
+                                            rawDismissY = (rawDismissY + dragAmount).coerceAtLeast(0f)
+                                        },
+                                        onDragEnd = {
+                                            isDismissDragging = false
+                                            if (rawDismissY > dismissThresholdPx || (rawDismissY > 36f && lastDy > flingStepPx)) {
+                                                curOnClose()
+                                            } else {
+                                                rawDismissY = 0f
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            isDismissDragging = false
+                                            rawDismissY = 0f
+                                        },
+                                    )
+                                }
+                            } else Modifier
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (isAudio) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 6.dp, bottom = 2.dp)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.34f))
+                        )
+                    }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = if (isAudio) 2.dp else 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onClose) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(
+                            imageVector = if (isAudio) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(if (isAudio) 28.dp else 24.dp),
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -794,8 +968,9 @@ fun PlayerScreen(
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = I18n.tr(state.lang, "player_playlist"), tint = Color.White)
                     }
                 }
+                }
 
-                // Bottom controls: Sleek SeekBar + Row 1 (higher & bigger transport) + Row 2 (compact secondary)
+                // Bottom controls: Sleek SeekBar + Row 1 (higher & bigger transport) + Row 2 (compact secondary) + Volume Slider
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -969,9 +1144,89 @@ fun PlayerScreen(
                             )
                         }
                     }
+
+                    if (isAudio) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (volumeFraction > 0.01f) {
+                                        lastNonZeroVol = volumeFraction
+                                        volumeFraction = 0f
+                                        audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+                                    } else {
+                                        val target = lastNonZeroVol.coerceIn(0.15f, 1f)
+                                        val idx = (target * maxVol).roundToInt().coerceIn(1, maxVol)
+                                        audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+                                        volumeFraction = idx.toFloat() / maxVol.toFloat()
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (volumeFraction <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeDown,
+                                    contentDescription = "Mute",
+                                    tint = if (volumeFraction <= 0.01f) accent else Color(0xFFD0D0DC),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            SleekSeekBar(
+                                fraction = volumeFraction,
+                                accent = accent,
+                                inactiveColor = Color.White.copy(alpha = 0.20f),
+                                trackHeight = 4.5.dp,
+                                thumbRadius = 6.5.dp,
+                                modifier = Modifier.weight(1f).height(28.dp),
+                                onScrub = { v ->
+                                    draggingVolume = true
+                                    volumeFraction = v
+                                    if (v > 0.01f) lastNonZeroVol = v
+                                    val idx = (v * maxVol).roundToInt().coerceIn(0, maxVol)
+                                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+                                },
+                                onScrubFinished = { v ->
+                                    draggingVolume = false
+                                    val idx = (v * maxVol).roundToInt().coerceIn(0, maxVol)
+                                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+                                    val actual = idx.toFloat() / maxVol.toFloat()
+                                    volumeFraction = actual
+                                    if (actual > 0.01f) lastNonZeroVol = actual
+                                },
+                            )
+                            IconButton(
+                                onClick = {
+                                    val nextIdx = (audioMgr.getStreamVolume(AudioManager.STREAM_MUSIC) + 1).coerceAtMost(maxVol)
+                                    audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, nextIdx, 0)
+                                    val nextFrac = nextIdx.toFloat() / maxVol.toFloat()
+                                    volumeFraction = nextFrac
+                                    if (nextFrac > 0.01f) lastNonZeroVol = nextFrac
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = "Volume up",
+                                    tint = Color(0xFFD0D0DC),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Text(
+                                text = "${(volumeFraction * 100f).roundToInt()}%",
+                                color = Color(0xFFA8A8B6),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(36.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
     }
 
     // Interactive Synced Lyrics (#2) with auto-scroll & tap-to-seek
