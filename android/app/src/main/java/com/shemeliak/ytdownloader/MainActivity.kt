@@ -51,6 +51,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -71,7 +72,6 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -1732,7 +1732,7 @@ private fun LibraryCard(
                             val inside = item.id in pl.itemIds
                             DropdownMenuItem(
                                 text = { Text("${if (inside) "✓ " else ""}${pl.name}", color = palette.textPrimary) },
-                                leadingIcon = { Icon(Icons.Default.PlaylistAdd, contentDescription = null, tint = palette.textMuted) },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = null, tint = palette.textMuted) },
                                 onClick = { menuOpen = false; onTogglePlaylist(pl.id) }
                             )
                         }

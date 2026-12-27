@@ -35,7 +35,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -2012,7 +2012,7 @@ class App(ctk.CTk):
         dlg = ctk.CTkToplevel(self, fg_color=BG)
         self._settings_dlg = dlg
         dlg.title(t("settings"))
-        dlg.geometry("560x560")
+        dlg.geometry("620x560")
         dlg.resizable(False, False)
         dlg.transient(self)
         dlg.grab_set()
@@ -2021,9 +2021,9 @@ class App(ctk.CTk):
         except Exception:
             pass
         dlg.update_idletasks()
-        x = self.winfo_rootx() + (self.winfo_width() - 560) // 2
+        x = self.winfo_rootx() + (self.winfo_width() - 620) // 2
         y = self.winfo_rooty() + (self.winfo_height() - 560) // 2
-        dlg.geometry(f"560x560+{max(0, x)}+{max(0, y)}")
+        dlg.geometry(f"620x560+{max(0, x)}+{max(0, y)}")
 
         ctk.CTkLabel(dlg, text=f"⚙  {t('settings')}", font=self._font(18, "bold"), text_color=TEXT).pack(anchor="w", padx=20, pady=(14, 8))
         tabs = ctk.CTkTabview(

@@ -14,8 +14,8 @@ android {
         applicationId = "com.shemeliak.ytdownloader"
         minSdk = 24
         targetSdk = 35
-        versionCode = 300
-        versionName = "3.0.0"
+        versionCode = 301
+        versionName = "3.0.1"
     }
 
     splits {
@@ -66,6 +66,7 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            excludes += listOf("**/x86/**", "**/x86_64/**")
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

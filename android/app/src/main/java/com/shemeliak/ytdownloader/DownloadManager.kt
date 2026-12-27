@@ -131,6 +131,10 @@ object DownloadManager {
 
         initJob = scope.launch {
             try {
+                // Drop stale prefetch JSONs (e.g. from older client overrides) on startup
+                runCatching {
+                    prefetchDir().listFiles()?.forEach { it.deleteRecursively() }
+                }
                 YoutubeDL.getInstance().init(app)
                 FFmpeg.getInstance().init(app)
                 val ver = readYtDlpVersion()
@@ -213,14 +217,10 @@ object DownloadManager {
         req.addOption("--cache-dir", cacheDir().absolutePath)
         req.addOption("--force-ipv4")
         req.addOption("--socket-timeout", 10)
-        req.addOption("--no-check-formats")
         req.addOption("--ignore-config")
         req.addOption("--no-mtime")
         req.addOption("--newline")
         req.addOption("--concurrent-fragments", 4)
-        if (url != null && PlatformResolver.isYouTubeFamily(url)) {
-            req.addOption("--extractor-args", "youtube:player_client=android_vr,web")
-        }
     }
 
     fun prefetchUrl(url: String) {
@@ -575,28 +575,51 @@ object DownloadManager {
             updateProgressFromLine(pct, etaSec, line, prefix, params.lang)
         }
 
-        if (cachedPrefetch != null) {
-            try {
-                val req = YoutubeDLRequest(emptyList())
-                req.addOption("--load-info-json", cachedPrefetch.absolutePath)
-                applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-                YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
-            } catch (ce: YoutubeDL.CanceledException) {
-                throw ce
-            } catch (_: Exception) {
-                if (cancelRequested) throw YoutubeDL.CanceledException()
-                synchronized(prefetchFiles) { prefetchFiles.remove(targetUrl) }
-                runCatching { cachedPrefetch.delete() }
-                val retryId = "dl_r_${System.currentTimeMillis()}"
-                activeProcessId = retryId
-                val req = YoutubeDLRequest(targetUrl)
-                applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-                YoutubeDL.getInstance().execute(req, processId = retryId, redirectErrorStream = false, callback = callback)
-            }
-        } else {
+        val execFresh: (Boolean) -> Unit = { useFallbackClient ->
+            val retryId = "dl_r_${System.currentTimeMillis()}"
+            activeProcessId = retryId
             val req = YoutubeDLRequest(targetUrl)
             applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
-            YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
+            if (useFallbackClient) {
+                req.addOption("--extractor-args", "youtube:player_client=visionos,web_safari")
+            }
+            YoutubeDL.getInstance().execute(req, processId = retryId, redirectErrorStream = false, callback = callback)
+        }
+
+        try {
+            if (cachedPrefetch != null) {
+                try {
+                    val req = YoutubeDLRequest(emptyList())
+                    req.addOption("--load-info-json", cachedPrefetch.absolutePath)
+                    applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
+                    YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
+                } catch (ce: YoutubeDL.CanceledException) {
+                    throw ce
+                } catch (_: Exception) {
+                    if (cancelRequested) throw YoutubeDL.CanceledException()
+                    synchronized(prefetchFiles) { prefetchFiles.remove(targetUrl) }
+                    runCatching { cachedPrefetch.delete() }
+                    execFresh(false)
+                }
+            } else {
+                val req = YoutubeDLRequest(targetUrl)
+                applyCommonDownloadOptions(req, targetUrl, outTemplate, params, isSpotify = false)
+                YoutubeDL.getInstance().execute(req, processId = procId, redirectErrorStream = false, callback = callback)
+            }
+        } catch (ce: YoutubeDL.CanceledException) {
+            throw ce
+        } catch (e: Exception) {
+            if (cancelRequested) throw YoutubeDL.CanceledException()
+            val isHttp403 = (e.message ?: "").contains("403")
+            if (PlatformResolver.isYouTubeFamily(targetUrl) && isHttp403) {
+                runCatching { cacheDir().deleteRecursively() }
+                synchronized(prefetchFiles) {
+                    prefetchFiles.remove(targetUrl)?.first?.let { runCatching { it.delete() } }
+                }
+                execFresh(true)
+            } else {
+                throw e
+            }
         }
 
         val produced = collectProducedMedia(jobDir)

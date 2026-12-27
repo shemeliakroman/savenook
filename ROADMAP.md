@@ -1,6 +1,6 @@
 # 📓 Блокнотик змін, виправлень і покращень — SaveNook (раніше YT Downloader)
 
-> **Поточна версія:** `v3.0.0` (SaveNook — повний реліз Windows `.exe` + Android `arm64-v8a`/Universal `.apk` + сайт GitHub Pages)  
+> **Поточна версія:** `v3.0.1` (SaveNook — хотфікс Android YouTube/YT Music HTTP 403, легший Universal APK, полірування Налаштувань Windows)  
 > **Оновлено:** 2026-12-27  
 > Цей документ фіксує результати аудиту коду та погоджений план розвитку для наступних релізів.
 
@@ -149,3 +149,9 @@
 - [x] **Власні плейлисти в Бібліотеці:** «Улюблене ❤️», режими `Shuffle` / `Repeat One` / `Repeat All`, таймер сну для музики.
 - [x] **Захист від дублікатів + історія завантажень:** попередження, якщо трек або відео вже є в бібліотеці.
 - [x] **Окремий легкий APK для `arm64-v8a`** (`SaveNook-arm64.apk` + універсальний `SaveNook.apk`). *(автозбірка Android у GitHub Actions потребує OAuth-токена з правом `workflow`)*
+
+### 🩹 Хотфікс `v3.0.1`
+- [x] **Виправлено `HTTP Error 403: Forbidden` на Android (YouTube / YouTube Music):** прибрано жорстке перевизначення `--extractor-args youtube:player_client=android_vr,web` і `--no-check-formats` у `DownloadManager.kt` (на `yt-dlp 2026.12.12` YouTube почав вимагати PO Token для `android_vr`), додано очищення застарілого `prefetch`-кешу при старті та автоматичний retry із fallback-клієнтом `visionos,web_safari` у разі HTTP 403.
+- [x] **Зменшено розмір універсального `SaveNook.apk`:** виключено нативні бібліотеки `x86` / `x86_64` у `packaging.jniLibs.excludes` (залишено `arm64-v8a` та `armeabi-v7a`).
+- [x] **Ширше вікно Налаштувань на Windows:** `560×560` → `620×560`, щоб 4-та колонка тем та іконок не обрізалась справа.
+- [x] **Чиста збірка Android:** замінено deprecated `Icons.Default.PlaylistAdd` → `Icons.AutoMirrored.Filled.PlaylistAdd`.
