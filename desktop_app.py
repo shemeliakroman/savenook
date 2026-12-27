@@ -1352,6 +1352,7 @@ class DesktopController:
     def start_server(self):
         ctrl = self
         ui_html_path = self._res("desktop_ui.html")
+        icons_js_path = self._res("desktop_icons.js")
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -1428,6 +1429,16 @@ class DesktopController:
                     raw = Path(ui_html_path).read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+                if path == "/icons.js":
+                    raw = Path(icons_js_path).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/javascript; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
