@@ -1,3 +1,4 @@
 yt-dlp[default]
 customtkinter==6.0.0
 pillow==13.0.0
+pywebview==6.2.1

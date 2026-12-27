@@ -23,15 +23,55 @@ AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg", ".aac"}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 SKIP_EXTS = {".part", ".ytdl", ".tmp"}
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-THUMB_SIZE = (224, 126)
+THUMB_SIZE = (384, 216)
+THUMB_SIZE_SQUARE = (384, 384)
 
 _ID_SUFFIX_RE = re.compile(r"\s*\[[A-Za-z0-9_-]{8,15}\]$")
 _YT_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]$")
+_DUP_COPY_RE = re.compile(r"(?:\s*\(\d+\)|\s*-\s*copy|_\d{4})$", re.I)
+_TITLE_JUNK_RE = re.compile(
+    r"\s*[\(\[]\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|"
+    r"audio|hd|4k|mv|visualizer|music\s*video|remastered(?:\s*\d{4})?)\s*[\)\]]",
+    re.I,
+)
 
 
 def make_id(path):
     norm = os.path.normcase(os.path.abspath(path)).encode("utf-8")
     return hashlib.sha1(norm).hexdigest()[:12]
+
+
+def compute_quick_fingerprint(path):
+    """Fast content fingerprint: file size + SHA-1 of first 16 KB & last 16 KB (<1 ms)."""
+    try:
+        size = os.path.getsize(path)
+        if size <= 0:
+            return ""
+        h = hashlib.sha1()
+        chunk = 16 * 1024
+        with open(path, "rb") as f:
+            h.update(f.read(chunk))
+            if size > chunk:
+                f.seek(max(0, size - chunk))
+                h.update(f.read(chunk))
+        h.update(str(size).encode("ascii"))
+        return f"{size}:{h.hexdigest()[:16]}"
+    except OSError:
+        return ""
+
+
+def normalize_filename_for_dup(name):
+    low = os.path.basename(str(name or "")).strip().lower()
+    stem, ext = os.path.splitext(low)
+    clean_stem = _DUP_COPY_RE.sub("", stem).strip()
+    return clean_stem + ext
+
+
+def normalize_title_for_dup(raw):
+    s = _TITLE_JUNK_RE.sub("", str(raw or "")).lower()
+    s = re.sub(r"\s*\(\d+\)$", "", s)
+    s = re.sub(r"[^\w]+", " ", s, flags=re.UNICODE).strip()
+    return s
 
 
 def find_ffprobe(ffmpeg):
@@ -66,7 +106,7 @@ def clean_title(path):
 
 def extract_yt_id(path_or_url):
     text = str(path_or_url or "")
-    m = re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})", text)
+    m = re.search(r"(?:v=|youtu\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})", text)
     if m:
         return m.group(1)
     stem = Path(text).stem
@@ -155,13 +195,13 @@ def probe_media(path, ffprobe):
     }
 
 
-def _save_cropped_thumb(raw_bytes, out_jpg):
+def _save_cropped_thumb(raw_bytes, out_jpg, square=False):
     if not raw_bytes:
         return False
     img = Image.open(io.BytesIO(raw_bytes))
     img.load()
     img = img.convert("RGB")
-    tw, th = THUMB_SIZE
+    tw, th = THUMB_SIZE_SQUARE if square else THUMB_SIZE
     r = max(tw / img.width, th / img.height)
     nw, nh = max(tw, int(img.width * r + 0.5)), max(th, int(img.height * r + 0.5))
     img = img.resize((nw, nh), Image.LANCZOS)
@@ -169,7 +209,7 @@ def _save_cropped_thumb(raw_bytes, out_jpg):
     top = (nh - th) // 2
     cropped = img.crop((left, top, left + tw, top + th))
     out_jpg.parent.mkdir(parents=True, exist_ok=True)
-    cropped.save(out_jpg, "JPEG", quality=82, optimize=True)
+    cropped.save(out_jpg, "JPEG", quality=87 if square else 84, optimize=True)
     return True
 
 
@@ -215,25 +255,25 @@ def generate_thumb(path, kind, out_jpg, ffmpeg, duration=None):
             )
     if raw:
         try:
-            if _save_cropped_thumb(raw, out_jpg):
+            if _save_cropped_thumb(raw, out_jpg, square=(kind == "audio")):
                 return out_jpg.name
         except Exception:
             pass
     return None
 
 
-def _download_yt_thumb(url_or_path, out_jpg):
+def _download_yt_thumb(url_or_path, out_jpg, square=False):
     vid = extract_yt_id(url_or_path)
     if not vid:
         return None
     try:
         req = urllib.request.Request(
-            f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg",
-            headers={"User-Agent": "YT Downloader/2.2"},
+            f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+            headers={"User-Agent": "SaveNook/3.3"},
         )
         with urllib.request.urlopen(req, timeout=8) as resp:
             blob = resp.read()
-        if _save_cropped_thumb(blob, Path(out_jpg)):
+        if _save_cropped_thumb(blob, Path(out_jpg), square=square):
             return Path(out_jpg).name
     except Exception:
         pass
@@ -304,6 +344,8 @@ class Library:
         self.playlists = []
         self.synced_playlists = []
         self.history = []
+        self.custom_order = []
+        self.last_import_skipped = 0
         self.stats = {"downloads_total": 0, "listen_seconds": 0, "channel_plays": {}}
 
     def load(self):
@@ -314,6 +356,7 @@ class Library:
             self.playlists = []
             self.synced_playlists = []
             self.history = []
+            self.custom_order = []
             self.stats = {"downloads_total": 0, "listen_seconds": 0, "channel_plays": {}}
             if not self.db_path.exists():
                 return
@@ -334,6 +377,7 @@ class Library:
                         it.setdefault("last_pos", 0.0)
                         it.setdefault("favorite", False)
                         it.setdefault("platform", "")
+                        it.setdefault("fingerprint", "")
                         self.items.append(it)
                         self._by_id[it["id"]] = it
                 for pl in data.get("playlists") or []:
@@ -346,6 +390,9 @@ class Library:
                 for h in data.get("history") or []:
                     if isinstance(h, dict) and h.get("url"):
                         self.history.append(h)
+                for cid in data.get("custom_order") or []:
+                    if isinstance(cid, str) and cid:
+                        self.custom_order.append(cid)
                 st = data.get("stats")
                 if isinstance(st, dict):
                     self.stats = {
@@ -364,12 +411,13 @@ class Library:
         try:
             self.app_dir.mkdir(parents=True, exist_ok=True)
             payload = {
-                "version": 2,
+                "version": 3,
                 "folders": list(self.folders),
                 "items": list(self.items),
                 "playlists": list(self.playlists),
                 "synced_playlists": list(self.synced_playlists),
                 "history": list(self.history[:200]),
+                "custom_order": list(self.custom_order),
                 "stats": dict(self.stats),
             }
             tmp = self.db_path.with_suffix(".tmp")
@@ -465,6 +513,7 @@ class Library:
             "added_at": time.time(),
             "favorite": False,
             "platform": info.get("platform") or (sn_platforms.detect_platform(url)["id"] if url else ""),
+            "fingerprint": compute_quick_fingerprint(path),
         }
 
         with self._lock:
@@ -481,7 +530,7 @@ class Library:
         if not out_jpg.exists():
             thumb_name = generate_thumb(path, kind, out_jpg, ffmpeg, duration=duration)
             if not thumb_name:
-                thumb_name = _download_yt_thumb(url or path, out_jpg)
+                thumb_name = _download_yt_thumb(url or path, out_jpg, square=(kind == "audio"))
         else:
             thumb_name = out_jpg.name
 
@@ -510,12 +559,53 @@ class Library:
                     continue
                 yield os.path.join(dirpath, fn)
 
-    def scan_folder(self, folder, ffmpeg, on_progress=None, cancel_event=None):
+    def _is_duplicate_file(self, norm_path, size, kind, title, duration, url, fp):
+        iid = make_id(norm_path)
+        norm_name = normalize_filename_for_dup(norm_path)
+        norm_title = normalize_title_for_dup(title)
+        url_key = self._canonical_media_key(url) if url else ""
+        yt_id = extract_yt_id(url or norm_path)
+        with self._lock:
+            snap = list(self.items)
+        for ex in snap:
+            ex_path = ex.get("path") or ""
+            if ex.get("id") == iid or os.path.normcase(ex_path) == os.path.normcase(norm_path):
+                return True
+            if not ex_path or not os.path.exists(ex_path):
+                continue
+            ex_fp = ex.get("fingerprint") or ""
+            if fp and ex_fp and ex_fp == fp:
+                return True
+            if size > 0 and int(ex.get("size") or 0) == size:
+                if normalize_filename_for_dup(ex_path) == norm_name:
+                    return True
+                if fp and not ex_fp:
+                    ex_fp = compute_quick_fingerprint(ex_path)
+                    if ex_fp:
+                        with self._lock:
+                            if ex["id"] in self._by_id:
+                                self._by_id[ex["id"]]["fingerprint"] = ex_fp
+                        if ex_fp == fp:
+                            return True
+            if ex.get("kind") == kind:
+                if url_key and ex.get("url") and self._canonical_media_key(ex["url"]) == url_key:
+                    return True
+                if yt_id and (extract_yt_id(ex.get("url") or "") == yt_id or extract_yt_id(ex_path) == yt_id):
+                    return True
+                if len(norm_title) >= 4 and normalize_title_for_dup(ex.get("title")) == norm_title:
+                    ex_dur = ex.get("duration") or 0
+                    if not duration or not ex_dur or abs(int(ex_dur) - int(duration)) <= 2:
+                        return True
+        return False
+
+    def scan_folder(self, folder, ffmpeg, on_progress=None, cancel_event=None, mark_local=True):
         if not folder or not os.path.isdir(folder):
+            self.last_import_skipped = 0
             return 0
         self.add_folder(folder)
         ffprobe = find_ffprobe(ffmpeg)
         added = 0
+        skipped_dup = 0
         scanned = 0
 
         for path in self._iter_media_files(folder, max_depth=2):
@@ -555,17 +645,25 @@ class Library:
                     mtime = st.st_mtime
                 except OSError:
                     continue
+                if size <= 0:
+                    continue
+                fp = compute_quick_fingerprint(norm_path)
+                quick_title = clean_title(norm_path)
+                vid = extract_yt_id(norm_path)
+                quick_url = f"https://www.youtube.com/watch?v={vid}" if (vid and _YT_ID_RE.search(Path(norm_path).stem)) else None
+                if self._is_duplicate_file(norm_path, size, kind, quick_title, 0, quick_url, fp):
+                    skipped_dup += 1
+                    continue
 
                 probed = probe_media(norm_path, ffprobe)
-                title = probed.get("title") or clean_title(norm_path)
+                title = probed.get("title") or quick_title
                 channel = probed.get("artist") or ""
                 duration = probed.get("duration")
                 resolution = probed.get("resolution") or ""
-                url = probed.get("url")
-                if not url:
-                    vid = extract_yt_id(norm_path)
-                    if vid and _YT_ID_RE.search(Path(norm_path).stem):
-                        url = f"https://www.youtube.com/watch?v={vid}"
+                url = probed.get("url") or quick_url
+                if self._is_duplicate_file(norm_path, size, kind, title, duration or 0, url, fp):
+                    skipped_dup += 1
+                    continue
 
                 out_jpg = self.thumbs_dir / f"{iid}.jpg"
                 thumb_name = out_jpg.name if out_jpg.exists() else generate_thumb(
@@ -584,6 +682,9 @@ class Library:
                     "url": url,
                     "thumb": thumb_name,
                     "added_at": mtime,
+                    "favorite": False,
+                    "platform": "device" if (mark_local and not url) else (sn_platforms.detect_platform(url)["id"] if url else ""),
+                    "fingerprint": fp,
                 }
                 with self._lock:
                     self._upsert_locked(item)
@@ -602,12 +703,14 @@ class Library:
             if added > 0 and added % 15 == 0:
                 self.save()
 
+        self.last_import_skipped = skipped_dup
         self.save()
         return added
 
     def import_files(self, paths, ffmpeg, on_progress=None, cancel_event=None):
         ffprobe = find_ffprobe(ffmpeg)
         added = 0
+        skipped_dup = 0
         scanned = 0
         for path in (paths or []):
             if cancel_event and cancel_event.is_set():
@@ -631,6 +734,7 @@ class Library:
                     or not (self.thumbs_dir / existing["thumb"]).exists()
                 )
             if not needs_meta and not needs_thumb:
+                skipped_dup += 1
                 continue
             kind = "video" if ext_low in VIDEO_EXTS else "audio"
             ext = ext_low.lstrip(".").upper()
@@ -643,16 +747,22 @@ class Library:
                     continue
                 if size <= 0:
                     continue
+                fp = compute_quick_fingerprint(norm_path)
+                quick_title = clean_title(norm_path)
+                vid = extract_yt_id(norm_path)
+                quick_url = f"https://www.youtube.com/watch?v={vid}" if (vid and _YT_ID_RE.search(Path(norm_path).stem)) else None
+                if self._is_duplicate_file(norm_path, size, kind, quick_title, 0, quick_url, fp):
+                    skipped_dup += 1
+                    continue
                 probed = probe_media(norm_path, ffprobe)
-                title = probed.get("title") or clean_title(norm_path)
+                title = probed.get("title") or quick_title
                 channel = probed.get("artist") or ""
                 duration = probed.get("duration")
                 resolution = probed.get("resolution") or ""
-                url = probed.get("url")
-                if not url:
-                    vid = extract_yt_id(norm_path)
-                    if vid and _YT_ID_RE.search(Path(norm_path).stem):
-                        url = f"https://www.youtube.com/watch?v={vid}"
+                url = probed.get("url") or quick_url
+                if self._is_duplicate_file(norm_path, size, kind, title, duration or 0, url, fp):
+                    skipped_dup += 1
+                    continue
                 out_jpg = self.thumbs_dir / f"{iid}.jpg"
                 thumb_name = out_jpg.name if out_jpg.exists() else generate_thumb(
                     norm_path, kind, out_jpg, ffmpeg, duration=duration
@@ -670,6 +780,9 @@ class Library:
                     "url": url,
                     "thumb": thumb_name,
                     "added_at": mtime,
+                    "favorite": False,
+                    "platform": "device",
+                    "fingerprint": fp,
                 }
                 with self._lock:
                     self._upsert_locked(item)
@@ -686,6 +799,7 @@ class Library:
                 on_progress(added, scanned)
             if added > 0 and added % 15 == 0:
                 self.save()
+        self.last_import_skipped = skipped_dup
         self.save()
         return added
 
@@ -737,13 +851,14 @@ class Library:
             it = self._by_id.get(item_id)
             return dict(it) if it else None
 
-    def list_items(self, kind="all", query="", sort="newest", playlist_id=None):
+    def list_items(self, kind="all", query="", sort="newest", playlist_id=None, source="all"):
         q = (query or "").strip().lower()
         with self._lock:
             pl_set = None
             if playlist_id:
                 pl = next((p for p in self.playlists if p.get("id") == playlist_id), None)
                 pl_set = set(pl.get("item_ids") or []) if pl else set()
+            order_map = {cid: idx for idx, cid in enumerate(self.custom_order)}
             snapshot = [dict(it) for it in self.items]
 
         out = []
@@ -753,6 +868,10 @@ class Library:
             if kind in ("video", "audio") and it.get("kind") != kind:
                 continue
             if kind == "favorites" and not it.get("favorite"):
+                continue
+            if source == "downloaded" and it.get("platform") == "device":
+                continue
+            if source == "device" and it.get("platform") != "device":
                 continue
             if q:
                 hay = f"{it.get('title', '')} {it.get('channel', '')} {it.get('ext', '')} {os.path.basename(it.get('path', ''))}".lower()
@@ -767,9 +886,80 @@ class Library:
             out.sort(key=lambda x: (x.get("title") or "").lower())
         elif sort == "size":
             out.sort(key=lambda x: x.get("size") or 0, reverse=True)
+        elif sort == "custom":
+            out.sort(key=lambda x: (order_map.get(x["id"], 10**9), -(x.get("added_at") or 0)))
         else:
             out.sort(key=lambda x: x.get("added_at") or 0, reverse=True)
         return out
+
+    def has_device_items(self):
+        with self._lock:
+            return any(it.get("platform") == "device" for it in self.items)
+
+    def reorder_items(self, from_id, to_id, visible_ids):
+        if from_id == to_id:
+            return
+        with self._lock:
+            known = set(self.custom_order)
+            for vid in visible_ids:
+                if vid not in known:
+                    self.custom_order.append(vid)
+                    known.add(vid)
+            for it in self.items:
+                if it["id"] not in known:
+                    self.custom_order.append(it["id"])
+                    known.add(it["id"])
+            vis_set = set(visible_ids)
+            vis_positions = [idx for idx, cid in enumerate(self.custom_order) if cid in vis_set]
+            reordered = list(visible_ids)
+            if from_id not in reordered or to_id not in reordered:
+                return
+            fi = reordered.index(from_id)
+            ti = reordered.index(to_id)
+            moved = reordered.pop(fi)
+            reordered.insert(ti, moved)
+            if len(vis_positions) == len(reordered):
+                for pos_i, cid in zip(vis_positions, reordered):
+                    self.custom_order[pos_i] = cid
+            self._save_locked()
+
+    def set_favorite_batch(self, ids, fav=True):
+        id_set = set(ids or [])
+        if not id_set:
+            return
+        with self._lock:
+            for it in self.items:
+                if it["id"] in id_set:
+                    it["favorite"] = bool(fav)
+            self._save_locked()
+
+    def add_items_to_playlist(self, pl_id, ids):
+        with self._lock:
+            pl = next((p for p in self.playlists if p.get("id") == pl_id), None)
+            if not pl:
+                return False
+            cur = pl.setdefault("item_ids", [])
+            for iid in (ids or []):
+                if iid in self._by_id and iid not in cur:
+                    cur.append(iid)
+            self._save_locked()
+            return True
+
+    def rename_playlist(self, pl_id, new_name):
+        clean = str(new_name or "").strip()[:60]
+        if not clean:
+            return False
+        with self._lock:
+            pl = next((p for p in self.playlists if p.get("id") == pl_id), None)
+            if not pl:
+                return False
+            pl["name"] = clean
+            self._save_locked()
+            return True
+
+    def remove_items_batch(self, ids, delete_file=False):
+        for iid in list(ids or []):
+            self.remove(iid, delete_file=delete_file)
 
     # ------------------------------------------------------------ favorites & playlists
     def toggle_favorite(self, item_id):
@@ -897,17 +1087,29 @@ class Library:
             return f"dz:{m.group(1).lower()}:{m.group(2)}"
         return re.sub(r"[?#].*$", "", u).rstrip("/").lower()
 
-    def find_duplicate(self, url):
+    def find_duplicate(self, url, hint_title="", mode=""):
         key = self._canonical_media_key(url)
-        if not key:
-            return None
+        yt_id = key[3:] if key.startswith("yt:") else extract_yt_id(url)
+        norm_hint = normalize_title_for_dup(hint_title)
         with self._lock:
-            for it in self.items:
+            snap = list(self.items)
+        if key:
+            for it in snap:
                 if not os.path.exists(it.get("path", "")):
+                    continue
+                if mode and it.get("kind") != mode:
                     continue
                 if it.get("url") and self._canonical_media_key(it["url"]) == key:
                     return dict(it)
-                if key.startswith("yt:") and extract_yt_id(it.get("path", "")) == key[3:]:
+                if yt_id and (extract_yt_id(it.get("url") or "") == yt_id or extract_yt_id(it.get("path", "")) == yt_id):
+                    return dict(it)
+        if len(norm_hint) >= 4:
+            for it in snap:
+                if not os.path.exists(it.get("path", "")):
+                    continue
+                if mode and it.get("kind") != mode:
+                    continue
+                if normalize_title_for_dup(it.get("title")) == norm_hint:
                     return dict(it)
         return None
 
@@ -1013,7 +1215,7 @@ class Library:
             try:
                 cover_bytes = Path(cover_path).read_bytes()
                 out_jpg = self.thumbs_dir / f"{item_id}.jpg"
-                if _save_cropped_thumb(cover_bytes, out_jpg):
+                if _save_cropped_thumb(cover_bytes, out_jpg, square=(kind == "audio")):
                     with self._lock:
                         if item_id in self._by_id:
                             self._by_id[item_id]["thumb"] = out_jpg.name

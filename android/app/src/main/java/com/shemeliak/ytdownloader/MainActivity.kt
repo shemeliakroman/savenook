@@ -43,6 +43,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -161,6 +162,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -507,11 +509,17 @@ class MainActivity : ComponentActivity() {
                                             onClose = vm::stopPlayer,
                                         )
                                     }
-                                    // Sleek compact bottom bar (~46dp instead of 80dp)
+                                    // Sleek compact bottom bar (~46dp) with real-time 1:1 sliding indicator tracking swipe offset!
                                     Surface(
                                         color = palette.navBg,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
+                                        val pagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
+                                        val color0 = lerp(palette.textMuted, palette.accent, 1f - pagePos)
+                                        val color1 = lerp(palette.textMuted, palette.accent, pagePos)
+                                        val libLabel = if (state.totalLibraryCount > 0) {
+                                            "${I18n.tr(state.lang, "tab_library")} (${state.totalLibraryCount})"
+                                        } else I18n.tr(state.lang, "tab_library")
                                         Column {
                                             Box(
                                                 modifier = Modifier
@@ -519,75 +527,92 @@ class MainActivity : ComponentActivity() {
                                                     .height(0.8.dp)
                                                     .background(palette.cardBorder.copy(alpha = 0.65f))
                                             )
-                                            Row(
+                                            BoxWithConstraints(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(46.dp)
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
                                             ) {
-                                                val sel0 = state.activeTab == 0
-                                                Surface(
-                                                    shape = RoundedCornerShape(11.dp),
-                                                    color = if (sel0) palette.accent.copy(alpha = 0.18f) else Color.Transparent,
-                                                    onClick = {
-                                                        vm.setActiveTab(0)
-                                                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
-                                                    },
-                                                    modifier = Modifier.weight(1f).fillMaxSize(),
+                                                val gap = 8.dp
+                                                val tabW = ((maxWidth - gap) / 2f).coerceAtLeast(1.dp)
+                                                val travelPx = with(density) { (tabW + gap).toPx() }
+
+                                                // Real-time sliding accent pill glued 1:1 to HorizontalPager swipe offset
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(tabW)
+                                                        .fillMaxSize()
+                                                        .graphicsLayer { translationX = pagePos * travelPx }
+                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .background(palette.accent.copy(alpha = 0.18f))
+                                                )
+
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    horizontalArrangement = Arrangement.spacedBy(gap),
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.Center,
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(11.dp))
+                                                            .clickable {
+                                                                vm.setActiveTab(0)
+                                                                coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                                                            },
+                                                        contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Icon(
-                                                            Icons.Default.Download,
-                                                            contentDescription = null,
-                                                            tint = if (sel0) palette.accent else palette.textMuted,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            text = I18n.tr(state.lang, "tab_download"),
-                                                            color = if (sel0) palette.accent else palette.textMuted,
-                                                            fontSize = 12.5.sp,
-                                                            fontWeight = if (sel0) FontWeight.Bold else FontWeight.Medium,
-                                                            maxLines = 1,
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center,
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.Download,
+                                                                contentDescription = null,
+                                                                tint = color0,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text(
+                                                                text = I18n.tr(state.lang, "tab_download"),
+                                                                color = color0,
+                                                                fontSize = 12.5.sp,
+                                                                fontWeight = if (pagePos < 0.5f) FontWeight.Bold else FontWeight.Medium,
+                                                                maxLines = 1,
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                val sel1 = state.activeTab == 1
-                                                val libLabel = if (state.totalLibraryCount > 0) {
-                                                    "${I18n.tr(state.lang, "tab_library")} (${state.totalLibraryCount})"
-                                                } else I18n.tr(state.lang, "tab_library")
-                                                Surface(
-                                                    shape = RoundedCornerShape(11.dp),
-                                                    color = if (sel1) palette.accent.copy(alpha = 0.18f) else Color.Transparent,
-                                                    onClick = {
-                                                        vm.setActiveTab(1)
-                                                        coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                                                    },
-                                                    modifier = Modifier.weight(1f).fillMaxSize(),
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.Center,
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(11.dp))
+                                                            .clickable {
+                                                                vm.setActiveTab(1)
+                                                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                                            },
+                                                        contentAlignment = Alignment.Center,
                                                     ) {
-                                                        Icon(
-                                                            Icons.Default.VideoLibrary,
-                                                            contentDescription = null,
-                                                            tint = if (sel1) palette.accent else palette.textMuted,
-                                                            modifier = Modifier.size(18.dp),
-                                                        )
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            text = libLabel,
-                                                            color = if (sel1) palette.accent else palette.textMuted,
-                                                            fontSize = 12.5.sp,
-                                                            fontWeight = if (sel1) FontWeight.Bold else FontWeight.Medium,
-                                                            maxLines = 1,
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.Center,
+                                                        ) {
+                                                            Icon(
+                                                                Icons.Default.VideoLibrary,
+                                                                contentDescription = null,
+                                                                tint = color1,
+                                                                modifier = Modifier.size(18.dp),
+                                                            )
+                                                            Spacer(Modifier.width(6.dp))
+                                                            Text(
+                                                                text = libLabel,
+                                                                color = color1,
+                                                                fontSize = 12.5.sp,
+                                                                fontWeight = if (pagePos >= 0.5f) FontWeight.Bold else FontWeight.Medium,
+                                                                maxLines = 1,
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -607,6 +632,9 @@ class MainActivity : ComponentActivity() {
                                         vm = vm,
                                         onOpenSettings = { vm.setSettingsOpen(true) },
                                         onOpenUpdate = vm::openAppUpdateDialog,
+                                        onOpenSupport = {
+                                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(KOFI_URL))) }
+                                        },
                                         onShareItem = ::shareMediaItem,
                                         onOpenExternal = ::openInExternalPlayer,
                                     )
@@ -1498,6 +1526,7 @@ private fun DownloadTab(
     vm: MainViewModel,
     onOpenSettings: () -> Unit,
     onOpenUpdate: () -> Unit,
+    onOpenSupport: () -> Unit,
     onShareItem: (MediaItem) -> Unit,
     onOpenExternal: (MediaItem) -> Unit,
 ) {
@@ -1517,7 +1546,7 @@ private fun DownloadTab(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Ultra-compact top strip (no logo/subtitle clutter)
+        // Ultra-compact top strip with Donate pill & Settings gear
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1546,15 +1575,33 @@ private fun DownloadTab(
                     }
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = palette.card,
-                border = BorderStroke(1.dp, palette.cardBorder),
-                onClick = onOpenSettings,
-                modifier = Modifier.size(32.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(17.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = palette.kofiCoral,
+                    onClick = onOpenSupport,
+                    modifier = Modifier.height(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = I18n.tr(state.lang, "support"),
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = palette.card,
+                    border = BorderStroke(1.dp, palette.cardBorder),
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(17.dp))
+                    }
                 }
             }
         }

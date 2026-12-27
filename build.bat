@@ -6,7 +6,10 @@ where py >nul 2>nul || set PY=python
 %PY% -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --name "SaveNook" --icon icon.ico ^
   --add-data "icon.ico;." --add-data "icon.png;." --add-data "icons;icons" ^
+  --add-data "desktop_ui.html;." ^
   --collect-data customtkinter ^
+  --hidden-import desktop_app --hidden-import webview ^
+  --collect-all webview --collect-all clr_loader --collect-all pythonnet ^
   --hidden-import yt_dlp_ejs --collect-data yt_dlp_ejs ^
   yt_downloader.py || exit /b 1
 echo.

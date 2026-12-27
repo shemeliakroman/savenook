@@ -41,6 +41,7 @@ data class MediaItem(
     val platform: String = "",
     val lastPositionMs: Long = 0L,
     val favorite: Boolean = false,
+    val fingerprint: String = "",
 )
 
 data class UserPlaylist(
@@ -138,13 +139,34 @@ class LibraryRepo private constructor(private val context: Context) {
 
         fun extractYtId(text: String?): String? {
             if (text.isNullOrBlank()) return null
-            Regex("(?:v=|youtu\\.be/|shorts/)([A-Za-z0-9_-]{11})").find(text)?.let {
+            Regex("(?:v=|youtu\\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})").find(text)?.let {
                 return it.groupValues[1]
             }
             Regex("\\[([A-Za-z0-9_-]{11})]\\.[^.]+$").find(text)?.let {
                 return it.groupValues[1]
             }
             return null
+        }
+
+        fun normalizeFileNameForDup(name: String): String {
+            val low = name.trim().lowercase(Locale.ROOT)
+            val dot = low.lastIndexOf('.')
+            val stem = if (dot > 0) low.substring(0, dot) else low
+            val ext = if (dot > 0) low.substring(dot) else ""
+            val cleanStem = stem
+                .replace(Regex("\\s*\\(\\d+\\)$"), "")
+                .replace(Regex("\\s*-\\s*copy$"), "")
+                .replace(Regex("_\\d{4}$"), "")
+                .trim()
+            return cleanStem + ext
+        }
+
+        fun normalizeTitleForDup(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            var s = PlatformResolver.stripTitleJunk(raw).lowercase(Locale.ROOT)
+            s = s.replace(Regex("\\s*\\(\\d+\\)$"), "")
+            s = s.replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            return s
         }
 
         fun formatRes(height: Int): String = when {
@@ -202,6 +224,7 @@ class LibraryRepo private constructor(private val context: Context) {
                             platform = o.optString("platform", ""),
                             lastPositionMs = o.optLong("lastPositionMs", 0L),
                             favorite = o.optBoolean("favorite", false),
+                            fingerprint = o.optString("fingerprint", ""),
                         )
                     )
                 }
@@ -291,6 +314,7 @@ class LibraryRepo private constructor(private val context: Context) {
                 if (it.platform.isNotBlank()) o.put("platform", it.platform)
                 if (it.lastPositionMs > 0L) o.put("lastPositionMs", it.lastPositionMs)
                 if (it.favorite) o.put("favorite", true)
+                if (it.fingerprint.isNotBlank()) o.put("fingerprint", it.fingerprint)
                 arr.put(o)
             }
             root.put("items", arr)
@@ -561,16 +585,135 @@ class LibraryRepo private constructor(private val context: Context) {
         return u.substringBefore('?').substringBefore('#').trimEnd('/').lowercase(Locale.ROOT)
     }
 
-    fun findDuplicate(url: String): MediaItem? {
-        val key = canonicalKey(url)
-        if (key.isBlank()) return null
-        val snap = synchronized(lock) { items.toList() }
-        return snap.firstOrNull {
-            uriExists(it.uriString) && (
-                canonicalKey(it.sourceUrl) == key ||
-                    (key.startsWith("yt:") && extractYtId(it.displayName) == key.removePrefix("yt:"))
-                )
+    private fun computeQuickFingerprint(file: File?, uri: Uri?, sizeBytes: Long): String {
+        return runCatching {
+            val md = MessageDigest.getInstance("SHA-1")
+            val chunk = ByteArray(16 * 1024)
+            var actualSize = sizeBytes
+            if (file != null && file.exists()) {
+                actualSize = file.length()
+                if (actualSize <= 0L) return@runCatching ""
+                java.io.RandomAccessFile(file, "r").use { raf ->
+                    val n1 = raf.read(chunk)
+                    if (n1 > 0) md.update(chunk, 0, n1)
+                    if (actualSize > chunk.size) {
+                        raf.seek(actualSize - chunk.size)
+                        val n2 = raf.read(chunk)
+                        if (n2 > 0) md.update(chunk, 0, n2)
+                    }
+                }
+            } else if (uri != null) {
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                    val stSize = pfd.statSize
+                    if (stSize > 0L) actualSize = stSize
+                    java.io.FileInputStream(pfd.fileDescriptor).use { fis ->
+                        val ch = fis.channel
+                        val buf1 = java.nio.ByteBuffer.wrap(chunk)
+                        val n1 = ch.read(buf1)
+                        if (n1 > 0) md.update(chunk, 0, n1)
+                        val total = runCatching { ch.size() }.getOrDefault(actualSize)
+                        if (total > 0L) actualSize = total
+                        if (total > chunk.size) {
+                            ch.position(total - chunk.size)
+                            val buf2 = java.nio.ByteBuffer.wrap(chunk)
+                            val n2 = ch.read(buf2)
+                            if (n2 > 0) md.update(chunk, 0, n2)
+                        }
+                    }
+                } ?: return@runCatching ""
+            } else return@runCatching ""
+            if (actualSize <= 0L) return@runCatching ""
+            md.update(actualSize.toString().encodeToByteArray())
+            "$actualSize:" + md.digest().take(8).joinToString("") { "%02x".format(it) }
+        }.getOrDefault("")
+    }
+
+    private fun ensureFingerprintFor(item: MediaItem): String {
+        if (item.fingerprint.isNotBlank()) return item.fingerprint
+        val uri = runCatching { Uri.parse(item.uriString) }.getOrNull() ?: return ""
+        val fp = if (uri.scheme == "file") {
+            computeQuickFingerprint(File(uri.path ?: return ""), null, item.sizeBytes)
+        } else {
+            computeQuickFingerprint(null, uri, item.sizeBytes)
         }
+        if (fp.isNotBlank()) {
+            synchronized(lock) {
+                val idx = items.indexOfFirst { it.id == item.id }
+                if (idx >= 0 && items[idx].fingerprint.isBlank()) {
+                    items[idx] = items[idx].copy(fingerprint = fp)
+                }
+            }
+        }
+        return fp
+    }
+
+    private fun isDuplicateItem(
+        id: String,
+        uriStr: String,
+        displayName: String,
+        sizeBytes: Long,
+        kind: String,
+        title: String,
+        durationSec: Long,
+        sourceUrl: String?,
+        fingerprint: String,
+    ): Boolean {
+        val snap = synchronized(lock) { items.toList() }
+        val normName = normalizeFileNameForDup(displayName)
+        val normTitle = normalizeTitleForDup(title)
+        val urlKey = canonicalKey(sourceUrl)
+        val ytId = extractYtId(sourceUrl ?: displayName)
+
+        for (ex in snap) {
+            if (ex.id == id || ex.uriString == uriStr) return true
+            if (!uriExists(ex.uriString)) continue
+            if (fingerprint.isNotBlank() && ex.fingerprint.isNotBlank() && ex.fingerprint == fingerprint) {
+                return true
+            }
+            if (sizeBytes > 0L && ex.sizeBytes == sizeBytes) {
+                if (normalizeFileNameForDup(ex.displayName) == normName) return true
+                if (fingerprint.isNotBlank()) {
+                    val exFp = ensureFingerprintFor(ex)
+                    if (exFp.isNotBlank() && exFp == fingerprint) return true
+                }
+            }
+            if (ex.kind == kind) {
+                if (urlKey.isNotBlank() && canonicalKey(ex.sourceUrl) == urlKey) return true
+                if (ytId != null && (extractYtId(ex.sourceUrl) == ytId || extractYtId(ex.displayName) == ytId)) return true
+                if (normTitle.length >= 4 && normalizeTitleForDup(ex.title) == normTitle) {
+                    if (durationSec <= 0L || ex.durationSec <= 0L || kotlin.math.abs(ex.durationSec - durationSec) <= 2L) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    fun findDuplicate(url: String, hintTitle: String = "", mode: String = ""): MediaItem? {
+        val key = canonicalKey(url)
+        val ytId = if (key.startsWith("yt:")) key.removePrefix("yt:") else extractYtId(url)
+        val normHint = normalizeTitleForDup(hintTitle)
+        val snap = synchronized(lock) { items.toList() }
+        // 1. Strong match: exact canonical URL or YouTube ID
+        if (key.isNotBlank()) {
+            snap.firstOrNull {
+                uriExists(it.uriString) &&
+                    (mode.isBlank() || it.kind == mode) && (
+                    canonicalKey(it.sourceUrl) == key ||
+                        (ytId != null && (extractYtId(it.sourceUrl) == ytId || extractYtId(it.displayName) == ytId))
+                    )
+            }?.let { return it }
+        }
+        // 2. Cross-platform & imported-file match by normalized title (e.g. YouTube vs Spotify vs local MP3)
+        if (normHint.length >= 4) {
+            snap.firstOrNull {
+                uriExists(it.uriString) &&
+                    (mode.isBlank() || it.kind == mode) &&
+                    normalizeTitleForDup(it.title) == normHint
+            }?.let { return it }
+        }
+        return null
     }
 
     fun recordHistory(url: String, title: String, platform: String, mode: String, format: String) = synchronized(lock) {
@@ -882,6 +1025,7 @@ class LibraryRepo private constructor(private val context: Context) {
         val extLow = stagingFile.extension.lowercase(Locale.ROOT)
         val kind = if (mode == "audio" || AUDIO_EXTS.contains(extLow)) "audio" else "video"
         val size = stagingFile.length()
+        val fp = computeQuickFingerprint(stagingFile, null, size)
         val tempId = makeId("${stagingFile.name}_${System.currentTimeMillis()}")
         val probed = probeUriOrFile(stagingFile, null, kind, tempId, sourceUrl)
         val mime = mimeForExt(extLow, kind)
@@ -924,6 +1068,7 @@ class LibraryRepo private constructor(private val context: Context) {
             addedAt = System.currentTimeMillis(),
             exists = true,
             platform = platform,
+            fingerprint = fp,
         )
         existsCache[finalUri] = true to System.currentTimeMillis()
         synchronized(lock) {
@@ -934,12 +1079,12 @@ class LibraryRepo private constructor(private val context: Context) {
         return item
     }
 
-    fun scanTreeUri(treeUri: Uri, onProgress: (Int) -> Unit): Int {
+    fun scanTreeUri(treeUri: Uri, onProgress: (Int) -> Unit): Pair<Int, Int> {
         synchronized(lock) {
             treeUris.add(treeUri.toString())
             saveLocked()
         }
-        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return 0
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: return 0 to 0
         val found = mutableListOf<DocumentFile>()
 
         fun walk(dir: DocumentFile, depth: Int) {
@@ -959,46 +1104,63 @@ class LibraryRepo private constructor(private val context: Context) {
         walk(root, 0)
 
         var added = 0
+        var skippedDup = 0
         for (doc in found) {
             val uriStr = doc.uri.toString()
             val id = makeId(uriStr)
-            val already = synchronized(lock) { items.any { it.id == id } }
-            if (already) continue
-
             val name = doc.name ?: "Media"
+            val size = doc.length()
+            if (size <= 0L) continue
             val extLow = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val kind = if (AUDIO_EXTS.contains(extLow)) "audio" else "video"
-            val probed = probeUriOrFile(null, doc.uri, kind, id, name)
+            val fp = computeQuickFingerprint(null, doc.uri, size)
+            val quickTitle = cleanTitle(name)
             val ytId = extractYtId(name)
+            val srcUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" }
+            if (isDuplicateItem(id, uriStr, name, size, kind, quickTitle, 0L, srcUrl, fp)) {
+                skippedDup++
+                continue
+            }
+
+            val probed = probeUriOrFile(null, doc.uri, kind, id, name)
+            val resolvedTitle = probed.title ?: quickTitle
+            if (isDuplicateItem(id, uriStr, name, size, kind, resolvedTitle, probed.durationSec, srcUrl, fp)) {
+                skippedDup++
+                continue
+            }
             val item = MediaItem(
                 id = id,
                 uriString = uriStr,
                 displayName = name,
                 kind = kind,
-                title = probed.title ?: cleanTitle(name),
+                title = resolvedTitle,
                 channel = probed.artist ?: "",
                 durationSec = probed.durationSec,
                 ext = extLow.uppercase(Locale.ROOT),
                 resolution = probed.resolution,
-                sizeBytes = doc.length(),
-                sourceUrl = ytId?.let { "https://www.youtube.com/watch?v=$it" },
+                sizeBytes = size,
+                sourceUrl = srcUrl,
                 thumbPath = probed.thumbPath,
                 addedAt = doc.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
                 exists = true,
+                platform = "device",
+                fingerprint = fp,
             )
+            existsCache[uriStr] = true to System.currentTimeMillis()
             synchronized(lock) {
-                items.add(item)
+                items.add(0, item)
                 if (added % 10 == 0) saveLocked()
             }
             added++
             onProgress(added)
         }
         synchronized(lock) { saveLocked() }
-        return added
+        return added to skippedDup
     }
 
-    fun importDocumentUris(uris: List<Uri>, onProgress: (Int) -> Unit = {}): Int {
+    fun importDocumentUris(uris: List<Uri>, onProgress: (Int) -> Unit = {}): Pair<Int, Int> {
         var added = 0
+        var skippedDup = 0
         for (uri in uris) {
             runCatching {
                 val uriStr = uri.toString()
@@ -1039,30 +1201,35 @@ class LibraryRepo private constructor(private val context: Context) {
                 }
                 val kind = if (AUDIO_EXTS.contains(extLow) || mime?.startsWith("audio/") == true) "audio" else "video"
                 val id = makeId(uriStr)
-                val existsAlready = synchronized(lock) {
-                    items.any {
-                        it.id == id || it.uriString == uriStr ||
-                            (size > 0L && it.displayName == name && it.sizeBytes == size)
-                    }
+                val fp = computeQuickFingerprint(null, uri, size)
+                val srcUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" }
+                if (isDuplicateItem(id, uriStr, name, size, kind, cleanTitle(name), 0L, srcUrl, fp)) {
+                    skippedDup++
+                    return@runCatching
                 }
-                if (existsAlready) return@runCatching
                 val probed = probeUriOrFile(null, uri, kind, id, name)
+                val resolvedTitle = probed.title ?: cleanTitle(name)
+                if (isDuplicateItem(id, uriStr, name, size, kind, resolvedTitle, probed.durationSec, srcUrl, fp)) {
+                    skippedDup++
+                    return@runCatching
+                }
                 val item = MediaItem(
                     id = id,
                     uriString = uriStr,
                     displayName = name,
                     kind = kind,
-                    title = probed.title ?: cleanTitle(name),
+                    title = resolvedTitle,
                     channel = probed.artist ?: "",
                     durationSec = probed.durationSec,
                     ext = extLow.uppercase(Locale.ROOT),
                     resolution = probed.resolution,
                     sizeBytes = size,
-                    sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                    sourceUrl = srcUrl,
                     thumbPath = probed.thumbPath,
                     addedAt = System.currentTimeMillis(),
                     exists = true,
                     platform = "device",
+                    fingerprint = fp,
                 )
                 existsCache[uriStr] = true to System.currentTimeMillis()
                 synchronized(lock) {
@@ -1077,14 +1244,17 @@ class LibraryRepo private constructor(private val context: Context) {
         if (added > 0) {
             synchronized(lock) { saveLocked() }
         }
-        return added
+        return added to skippedDup
     }
 
-    private fun saveFastThumbnail(uri: Uri, albumId: Long, outFile: File): String? {
+    private fun saveFastThumbnail(uri: Uri, albumId: Long, outFile: File, square: Boolean = false): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(224, 126), null)?.let { bmp ->
-                    return saveScaledThumb(bmp, outFile)
+                val sz = if (square) Size(384, 384) else Size(384, 216)
+                context.contentResolver.loadThumbnail(uri, sz, null)?.let { bmp ->
+                    val res = saveScaledThumb(bmp, outFile, square = square)
+                    bmp.recycle()
+                    return res
                 }
             }
         }
@@ -1096,7 +1266,9 @@ class LibraryRepo private constructor(private val context: Context) {
                 )
                 context.contentResolver.openInputStream(artUri)?.use { ins ->
                     BitmapFactory.decodeStream(ins)?.let { bmp ->
-                        return saveScaledThumb(bmp, outFile)
+                        val res = saveScaledThumb(bmp, outFile, square = square)
+                        bmp.recycle()
+                        return res
                     }
                 }
             }
@@ -1108,8 +1280,9 @@ class LibraryRepo private constructor(private val context: Context) {
         includeAudio: Boolean = true,
         includeVideo: Boolean = true,
         onProgress: (Int) -> Unit = {},
-    ): Int {
+    ): Pair<Int, Int> {
         var added = 0
+        var skippedDup = 0
         val resolver = context.contentResolver
 
         if (includeAudio) {
@@ -1157,40 +1330,44 @@ class LibraryRepo private constructor(private val context: Context) {
                         val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, rowId)
                         val uriStr = uri.toString()
                         val id = makeId(uriStr)
-                        val dup = synchronized(lock) {
-                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
-                        }
-                        if (dup) continue
                         val rawTitle = c.getString(titleCol)?.trim().orEmpty()
-                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
-                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
+                        val resolvedTitle = rawTitle.ifBlank { cleanTitle(name) }
                         val durMs = c.getLong(durCol)
                         val durSec = (durMs + 500L) / 1000L
+                        val srcUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" }
+                        val fp = computeQuickFingerprint(null, uri, size)
+                        if (isDuplicateItem(id, uriStr, name, size, "audio", resolvedTitle, durSec, srcUrl, fp)) {
+                            skippedDup++
+                            continue
+                        }
+                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
+                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
                         val res = if (durSec > 0L && size > 0L) "${(size * 8L) / (durSec * 1000L)} kbps" else ""
                         val dateSec = c.getLong(dateCol)
                         val albumId = c.getLong(albumCol)
                         val extLow = name.substringAfterLast('.', "mp3").lowercase(Locale.ROOT)
-                        val thumb = saveFastThumbnail(uri, albumId, File(thumbsDir, "$id.jpg"))
+                        val thumb = saveFastThumbnail(uri, albumId, File(thumbsDir, "$id.jpg"), square = true)
                         val item = MediaItem(
                             id = id,
                             uriString = uriStr,
                             displayName = name,
                             kind = "audio",
-                            title = rawTitle.ifBlank { cleanTitle(name) },
+                            title = resolvedTitle,
                             channel = artist,
                             durationSec = durSec,
                             ext = extLow.uppercase(Locale.ROOT),
                             resolution = res,
                             sizeBytes = size,
-                            sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                            sourceUrl = srcUrl,
                             thumbPath = thumb,
                             addedAt = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis(),
                             exists = true,
                             platform = "device",
+                            fingerprint = fp,
                         )
                         existsCache[uriStr] = true to System.currentTimeMillis()
                         synchronized(lock) {
-                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                            if (items.none { it.id == id || it.uriString == uriStr }) {
                                 items.add(0, item)
                                 added++
                                 if (added % 15 == 0) saveLocked()
@@ -1239,40 +1416,44 @@ class LibraryRepo private constructor(private val context: Context) {
                         val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, rowId)
                         val uriStr = uri.toString()
                         val id = makeId(uriStr)
-                        val dup = synchronized(lock) {
-                            items.any { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }
-                        }
-                        if (dup) continue
                         val rawTitle = c.getString(titleCol)?.trim().orEmpty()
-                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
-                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
+                        val resolvedTitle = rawTitle.ifBlank { cleanTitle(name) }
                         val durMs = c.getLong(durCol)
                         val durSec = (durMs + 500L) / 1000L
+                        val srcUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" }
+                        val fp = computeQuickFingerprint(null, uri, size)
+                        if (isDuplicateItem(id, uriStr, name, size, "video", resolvedTitle, durSec, srcUrl, fp)) {
+                            skippedDup++
+                            continue
+                        }
+                        val rawArtist = c.getString(artistCol)?.trim().orEmpty()
+                        val artist = if (rawArtist.equals("<unknown>", ignoreCase = true)) "" else rawArtist
                         val height = c.getInt(hCol)
                         val res = formatRes(height)
                         val dateSec = c.getLong(dateCol)
                         val extLow = name.substringAfterLast('.', "mp4").lowercase(Locale.ROOT)
-                        val thumb = saveFastThumbnail(uri, 0L, File(thumbsDir, "$id.jpg"))
+                        val thumb = saveFastThumbnail(uri, 0L, File(thumbsDir, "$id.jpg"), square = false)
                         val item = MediaItem(
                             id = id,
                             uriString = uriStr,
                             displayName = name,
                             kind = "video",
-                            title = rawTitle.ifBlank { cleanTitle(name) },
+                            title = resolvedTitle,
                             channel = artist,
                             durationSec = durSec,
                             ext = extLow.uppercase(Locale.ROOT),
                             resolution = res,
                             sizeBytes = size,
-                            sourceUrl = extractYtId(name)?.let { "https://www.youtube.com/watch?v=$it" },
+                            sourceUrl = srcUrl,
                             thumbPath = thumb,
                             addedAt = if (dateSec > 0L) dateSec * 1000L else System.currentTimeMillis(),
                             exists = true,
                             platform = "device",
+                            fingerprint = fp,
                         )
                         existsCache[uriStr] = true to System.currentTimeMillis()
                         synchronized(lock) {
-                            if (items.none { it.id == id || it.uriString == uriStr || (it.displayName == name && it.sizeBytes == size) }) {
+                            if (items.none { it.id == id || it.uriString == uriStr }) {
                                 items.add(0, item)
                                 added++
                                 if (added % 15 == 0) saveLocked()
@@ -1287,7 +1468,7 @@ class LibraryRepo private constructor(private val context: Context) {
         if (added > 0) {
             synchronized(lock) { saveLocked() }
         }
-        return added
+        return added to skippedDup
     }
 
     fun scanPublicDownloads(onProgress: (Int) -> Unit = {}): Int {
@@ -1421,7 +1602,7 @@ class LibraryRepo private constructor(private val context: Context) {
         var totalAdded = scanPublicDownloads(onProgress)
         for (u in uris) {
             try {
-                totalAdded += scanTreeUri(Uri.parse(u), onProgress)
+                totalAdded += scanTreeUri(Uri.parse(u), onProgress).first
             } catch (_: Exception) {
             }
         }

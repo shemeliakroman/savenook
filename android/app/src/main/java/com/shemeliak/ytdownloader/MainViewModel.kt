@@ -1360,7 +1360,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             return
         }
         if (!ignoreDuplicate && snap.dupWarnEnabled && urls.size == 1) {
-            val dup = libraryRepo.findDuplicate(urls.first())
+            val dup = libraryRepo.findDuplicate(urls.first(), snap.previewTitle, snap.mode)
             if (dup != null) {
                 _ui.update { it.copy(duplicateItem = dup) }
                 return
@@ -1560,13 +1560,24 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun emitImportToast(added: Int, skippedDup: Int) {
+        val lang = _ui.value.lang
+        val msg = when {
+            added > 0 && skippedDup > 0 -> I18n.tr(lang, "lib_import_mixed", "a" to added, "d" to skippedDup)
+            added == 0 && skippedDup > 0 -> I18n.tr(lang, "lib_import_all_dup", "d" to skippedDup)
+            else -> return
+        }
+        _ui.update { it.copy(toastMessage = msg) }
+    }
+
     fun scanFolder(treeUri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             _ui.update { it.copy(scanningCount = 0) }
-            libraryRepo.scanTreeUri(treeUri) { count ->
+            val (added, skippedDup) = libraryRepo.scanTreeUri(treeUri) { count ->
                 _ui.update { it.copy(scanningCount = count) }
             }
             _ui.update { it.copy(scanningCount = null) }
+            emitImportToast(added, skippedDup)
             reloadLibraryState()
         }
     }
@@ -1575,10 +1586,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             _ui.update { it.copy(scanningCount = 0) }
-            libraryRepo.importDocumentUris(uris) { count ->
+            val (added, skippedDup) = libraryRepo.importDocumentUris(uris) { count ->
                 _ui.update { it.copy(scanningCount = count) }
             }
             _ui.update { it.copy(scanningCount = null) }
+            emitImportToast(added, skippedDup)
             reloadLibraryState()
         }
     }
@@ -1587,10 +1599,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (_ui.value.scanningCount != null) return
         viewModelScope.launch(Dispatchers.IO) {
             _ui.update { it.copy(scanningCount = 0) }
-            libraryRepo.scanDeviceMedia(includeAudio, includeVideo) { count ->
+            val (added, skippedDup) = libraryRepo.scanDeviceMedia(includeAudio, includeVideo) { count ->
                 _ui.update { it.copy(scanningCount = count) }
             }
             _ui.update { it.copy(scanningCount = null) }
+            emitImportToast(added, skippedDup)
             reloadLibraryState()
         }
     }

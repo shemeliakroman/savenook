@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.2.2"
+APP_VERSION = "3.3.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -84,9 +84,11 @@ LIB_PAGE_SIZE = 30
 INFO_CACHE_TTL = 180
 INFO_CACHE_MAX = 10
 
-# Static hint so PyInstaller bundles yt_dlp and runs hook-yt_dlp.py
+# Static hint so PyInstaller bundles yt_dlp, desktop_app, and pywebview
 if False:
     import yt_dlp  # noqa: F401
+    import desktop_app  # noqa: F401
+    import webview  # noqa: F401
 
 yt_dlp = None
 DownloadCancelled = Exception
@@ -204,6 +206,11 @@ DEFAULTS = {
     "lang": "auto",
     "downloads": 0,
     "volume": 0.85,
+    "lib_layout": "normal",
+    "lib_sort": "newest",
+    "start_tab": "download",
+    "last_audio_id": "",
+    "last_audio_pos": 0.0,
 }
 
 
@@ -3325,7 +3332,14 @@ class App(ctk.CTk):
             return
 
         if not self._autotest and len(urls) == 1 and self.s.get("dup_warn", True):
-            dup = self.library.find_duplicate(urls[0])
+            hint_title = ""
+            try:
+                cur_t = (self.pv_title.cget("text") or "").strip()
+                if cur_t not in (t("preview_title"), t("searching"), t("preview_err")):
+                    hint_title = cur_t
+            except Exception:
+                pass
+            dup = self.library.find_duplicate(urls[0], hint_title=hint_title, mode=mode)
             if dup:
                 res = messagebox.askyesnocancel(
                     t("dup_title"),
@@ -4279,6 +4293,18 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("sheme.savenook")
         except Exception:
             pass
+    use_legacy = ("--legacy-tk" in sys.argv) or ("--autotest" in sys.argv) or (os.environ.get("SAVENOOK_LEGACY_TK") == "1")
+    if not use_legacy:
+        try:
+            import desktop_app
+            desktop_app.run_desktop_app(sys.modules[__name__])
+            return
+        except Exception as _exc:
+            try:
+                import traceback
+                (APP_DIR / "desktop_fallback.log").write_text(traceback.format_exc(), encoding="utf-8")
+            except Exception:
+                pass
     ctk.set_appearance_mode("dark")
     app = App()
     app.mainloop()
