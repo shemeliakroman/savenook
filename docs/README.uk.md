@@ -26,9 +26,11 @@
 </p>
 
 <p align="center">
-  <img src="screenshot.png" width="46%" alt="SaveNook завантаження">
+  <img src="screenshot.png" width="32%" alt="SaveNook завантаження">
   &nbsp;
-  <img src="library.png" width="46%" alt="SaveNook бібліотека">
+  <img src="library.png" width="32%" alt="SaveNook бібліотека">
+  &nbsp;
+  <img src="settings.png" width="30%" alt="SaveNook налаштування">
 </p>
 
 ## ✨ Основне у `v3.0.0`

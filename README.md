@@ -27,9 +27,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="46%" alt="SaveNook download tab">
+  <img src="docs/screenshot.png" width="32%" alt="SaveNook download tab">
   &nbsp;
-  <img src="docs/library.png" width="46%" alt="SaveNook library tab">
+  <img src="docs/library.png" width="32%" alt="SaveNook library tab">
+  &nbsp;
+  <img src="docs/settings.png" width="30%" alt="SaveNook settings">
 </p>
 
 ## ✨ Highlights in v3.0.0

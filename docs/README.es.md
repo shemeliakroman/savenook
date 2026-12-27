@@ -13,6 +13,14 @@
   <a href="https://ko-fi.com/romashka12"><img src="https://img.shields.io/badge/Ko--fi-Apoyar-FF5E5B?style=for-the-badge" alt="Ko-fi"></a>
 </p>
 
+<p align="center">
+  <img src="screenshot.png" width="32%" alt="SaveNook descargas">
+  &nbsp;
+  <img src="library.png" width="32%" alt="SaveNook biblioteca">
+  &nbsp;
+  <img src="settings.png" width="30%" alt="SaveNook ajustes">
+</p>
+
 ## ✨ Novedades en `v3.0.0`
 - YouTube (4K/8K), Spotify, Apple Music, Deezer, SoundCloud, TikTok, Instagram, Twitch, X, Reddit y más de 1000 plataformas.
 - Descargas en segundo plano en Android (`ForegroundService`), modo solo Wi-Fi, cola y caché persistente de `yt-dlp`.
