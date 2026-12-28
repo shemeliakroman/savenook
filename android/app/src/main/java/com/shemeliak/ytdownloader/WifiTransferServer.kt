@@ -178,13 +178,17 @@ const r=await fetch('/api/upload?t=$token&name='+encodeURIComponent(f.name),{met
                     output.flush()
                 }
                 method == "POST" && path == "/api/upload" -> {
-                    val len = headers["content-length"]?.toLongOrNull() ?: 0L
+                    val len = headers["content-length"]?.toLongOrNull() ?: -1L
+                    if (len <= 0L) {
+                        writeBytes(output, "400 Bad Request", "application/json", """{"ok":false,"error":"empty"}""".encodeToByteArray())
+                        return
+                    }
                     val rawName = qMap["name"] ?: "transfer.mp4"
                     val safeName = rawName.replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1f]"), "_").trim().ifBlank { "transfer.mp4" }
                     val tmp = File(context.cacheDir, "wifi_${System.currentTimeMillis()}_$safeName")
                     try {
+                        var left = len
                         FileOutputStream(tmp).use { fos ->
-                            var left = len
                             val buf = ByteArray(65536)
                             while (left > 0) {
                                 val r = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
@@ -192,6 +196,10 @@ const r=await fetch('/api/upload?t=$token&name='+encodeURIComponent(f.name),{met
                                 fos.write(buf, 0, r)
                                 left -= r
                             }
+                        }
+                        if (left != 0L || tmp.length() != len) {
+                            writeBytes(output, "400 Bad Request", "application/json", """{"ok":false,"error":"incomplete"}""".encodeToByteArray())
+                            return
                         }
                         val ext = safeName.substringAfterLast('.', "mp4").lowercase()
                         val mode = if (ext in LibraryRepo.AUDIO_EXTS) "audio" else "video"
@@ -267,9 +275,21 @@ const r=await fetch('/api/upload?t=$token&name='+encodeURIComponent(f.name),{met
                     connectTimeout = 8000
                     readTimeout = 30_000
                 }
+                if (conn.responseCode !in 200..299) return null
+                val expectedLen = conn.contentLengthLong.takeIf { it > 0L } ?: item.sizeBytes
+                var written = 0L
                 conn.inputStream.use { ins ->
-                    FileOutputStream(tmp).use { fos -> ins.copyTo(fos, 65536) }
+                    FileOutputStream(tmp).use { fos ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            fos.write(buf, 0, n)
+                            written += n
+                        }
+                    }
                 }
+                if (written <= 0L || (expectedLen > 0L && written != expectedLen)) return null
                 libraryRepo.importDownloadedFile(tmp, item.kind, item.title, "Wi-Fi", null, null, "web")
             } finally {
                 runCatching { tmp.delete() }

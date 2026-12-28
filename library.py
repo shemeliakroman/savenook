@@ -1305,25 +1305,60 @@ class Library:
                 if it.get("url"):
                     existing_keys.add(self._canonical_media_key(it["url"]))
         missing_urls = []
+        fav_keys = set()
         for entry in data.get("items") or []:
             u = (entry.get("url") or "").strip()
-            if u and self._canonical_media_key(u) not in existing_keys:
+            if not u:
+                continue
+            ck = self._canonical_media_key(u)
+            if entry.get("favorite"):
+                fav_keys.add(ck)
+            if ck not in existing_keys:
                 missing_urls.append(u)
 
         pl_added = 0
         sp_added = 0
+        fav_restored = 0
+        hist_added = 0
         with self._lock:
-            url_to_id = {self._canonical_media_key(it["url"]): it["id"] for it in self.items if it.get("url")}
-            have_pl_names = {p.get("name", "").lower() for p in self.playlists}
+            url_to_id = {}
+            for it in self.items:
+                if it.get("url"):
+                    ck = self._canonical_media_key(it["url"])
+                    url_to_id[ck] = it["id"]
+                    if ck in fav_keys and not it.get("favorite"):
+                        it["favorite"] = True
+                        fav_restored += 1
+
+            pl_by_name = {p.get("name", "").lower(): p for p in self.playlists}
             for pl in data.get("playlists") or []:
                 nm = (pl.get("name") or "").strip()
-                if not nm or nm.lower() in have_pl_names:
+                if not nm:
                     continue
-                ids = [url_to_id[self._canonical_media_key(u)] for u in (pl.get("urls") or []) if self._canonical_media_key(u) in url_to_id]
-                pid = hashlib.sha1(f"{nm}:{time.time()}:{pl_added}".encode("utf-8")).hexdigest()[:10]
-                self.playlists.append({"id": pid, "name": nm[:60], "item_ids": ids})
-                have_pl_names.add(nm.lower())
-                pl_added += 1
+                matched_ids = []
+                for u in (pl.get("urls") or []):
+                    ck = self._canonical_media_key(u)
+                    iid = url_to_id.get(ck)
+                    if iid and iid not in matched_ids:
+                        matched_ids.append(iid)
+                existing_pl = pl_by_name.get(nm.lower())
+                if existing_pl is not None:
+                    cur_ids = list(existing_pl.get("item_ids") or [])
+                    added_here = False
+                    for iid in matched_ids:
+                        if iid not in cur_ids:
+                            cur_ids.append(iid)
+                            added_here = True
+                    if added_here:
+                        existing_pl["item_ids"] = cur_ids
+                        pl_added += 1
+                elif matched_ids:
+                    pid = hashlib.sha1(f"{nm}:{time.time()}:{pl_added}".encode("utf-8")).hexdigest()[:10]
+                    new_pl = {"id": pid, "name": nm[:60], "item_ids": matched_ids}
+                    self.playlists.append(new_pl)
+                    pl_by_name[nm.lower()] = new_pl
+                    pl_added += 1
+
             have_sp_ids = {s.get("id") for s in self.synced_playlists}
             for sp in data.get("synced_playlists") or []:
                 u = (sp.get("url") or "").strip()
@@ -1344,8 +1379,39 @@ class Library:
                 })
                 have_sp_ids.add(sp_id)
                 sp_added += 1
+
+            have_hist = {(self._canonical_media_key(h.get("url") or ""), str(h.get("title") or "")) for h in self.history}
+            for h in (data.get("history") or [])[:100]:
+                if not isinstance(h, dict):
+                    continue
+                hu = (h.get("url") or "").strip()
+                if not hu:
+                    continue
+                ht = (h.get("title") or hu)[:160]
+                hkey = (self._canonical_media_key(hu), ht)
+                if hkey in have_hist:
+                    continue
+                self.history.append({
+                    "url": hu,
+                    "title": ht,
+                    "platform": h.get("platform") or "",
+                    "mode": h.get("mode") or "video",
+                    "format": h.get("format") or "",
+                    "ts": float(h.get("ts") or time.time()),
+                })
+                have_hist.add(hkey)
+                hist_added += 1
+            if hist_added:
+                self.history.sort(key=lambda x: float(x.get("ts") or 0), reverse=True)
+                self.history = self.history[:200]
             self._save_locked()
-        return {"missing_urls": missing_urls, "playlists_added": pl_added, "synced_added": sp_added}
+        return {
+            "missing_urls": missing_urls,
+            "playlists_added": pl_added,
+            "synced_added": sp_added,
+            "favorites_restored": fav_restored,
+            "history_added": hist_added,
+        }
 
     def count(self):
         with self._lock:

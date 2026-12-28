@@ -39,6 +39,15 @@ data class UiState(
     val lang: String = I18n.detectLang(),
     val themeId: String = "dark",
     val iconId: String = "classic",
+    val activeTrackStyle: String = "border", // border | theme_fill | cover_fill | cover_flow
+    val miniPlayerStyle: String = "default", // default | theme_fill | cover_fill | cover_flow
+    val playerBgStyle: String = "flow",      // flow | static | theme | dark
+    val flowMotion: String = "playing",      // playing | always | off
+    val seekbarStyle: String = "sleek",      // sleek | waveform | squiggly | slim
+    val miniSeekbarStyle: String = "sleek",  // sleek | waveform | squiggly | slim
+    val reducedMotion: Boolean = false,
+    val currentWaveform: List<Float> = emptyList(),
+    val studioOpen: Boolean = false,
     val wifiOnly: Boolean = false,
     val gesturesEnabled: Boolean = true,
     val resumeEnabled: Boolean = true,
@@ -125,6 +134,7 @@ data class UiState(
     val appUpdateApkUrl: String? = null,
     val appUpdateApkName: String? = null,
     val appUpdateApkSize: Long = 0L,
+    val appUpdateApkSha256: String? = null,
     val appUpdateNotes: String = "",
     val appUpdateDialogOpen: Boolean = false,
     val appUpdateChecking: Boolean = false,
@@ -167,6 +177,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val initialStartTab = prefs.getInt("start_tab", 0).coerceIn(0, 1)
     private val initialLibSort = prefs.getString("lib_sort", "newest") ?: "newest"
+    private val initialRestoredItem: MediaItem? = prefs.getString("last_track_id", null)
+        ?.takeIf { it.isNotBlank() }
+        ?.let { runCatching { libraryRepo.get(it) }.getOrNull() }
+        ?.takeIf { it.exists && it.kind == "audio" }
+    private val initialRestoredPosMs: Long = initialRestoredItem?.let { item ->
+        val savedPos = prefs.getLong("last_track_pos_ms", 0L).coerceAtLeast(0L)
+        val durMs = item.durationSec * 1000L
+        if (durMs > 5_000L && savedPos >= durMs - 2_000L) 0L
+        else savedPos.coerceIn(0L, if (durMs > 0L) durMs else savedPos)
+    } ?: 0L
 
     private val _ui = MutableStateFlow(
         UiState(
@@ -178,6 +198,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             libSort = initialLibSort,
             themeId = prefs.getString("theme", "dark") ?: "dark",
             iconId = prefs.getString("icon", "classic") ?: "classic",
+            activeTrackStyle = prefs.getString("active_track_style", "border") ?: "border",
+            miniPlayerStyle = prefs.getString("mini_player_style", "default") ?: "default",
+            playerBgStyle = prefs.getString("player_bg_style", "flow") ?: "flow",
+            flowMotion = prefs.getString("flow_motion", "playing") ?: "playing",
+            seekbarStyle = prefs.getString("seekbar_style", "sleek") ?: "sleek",
+            miniSeekbarStyle = prefs.getString("mini_seekbar_style", "sleek") ?: "sleek",
+            reducedMotion = prefs.getBoolean("reduced_motion", false),
             wifiOnly = prefs.getBoolean("wifi_only", false),
             gesturesEnabled = prefs.getBoolean("gestures", true),
             resumeEnabled = prefs.getBoolean("resume_pos", true),
@@ -206,6 +233,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             repeatMode = prefs.getString("repeat_mode", "off") ?: "off",
             autoNext = prefs.getBoolean("autonext", true),
             statusText = I18n.tr(initialLang, "ready"),
+            currentPlayerItem = initialRestoredItem,
+            positionMs = initialRestoredPosMs,
+            durationMs = (initialRestoredItem?.durationSec ?: 0L) * 1000L,
+            currentWaveform = initialRestoredItem?.let { WaveformRepo.placeholder(it.id) } ?: emptyList(),
         )
     )
     val ui: StateFlow<UiState> = _ui.asStateFlow()
@@ -220,10 +251,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     private var previewJob: Job? = null
     private var searchJob: Job? = null
     private var appUpdateJob: Job? = null
+    private var waveformJob: Job? = null
     private var autoModeUrl: String? = null
     private var lastSavedPosMs = 0L
-    private var lastPersistedTrackPosMs = -1L
-    private var pendingRestoredAudio = false
+    private var lastPersistedTrackPosMs = if (initialRestoredItem != null) initialRestoredPosMs else -1L
+    private var pendingRestoredAudio = initialRestoredItem != null
     private var listenAccumMs = 0L
     private var crossfadeTriggeredFor: String? = null
     private val wifiServer = WifiTransferServer(app, libraryRepo) {
@@ -285,6 +317,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         lyricsResult = LyricsResult(),
                     )
                 }
+                loadWaveformForItem(matched)
                 if (matched.kind == "audio" && s.autoLyrics) {
                     loadLyricsForCurrent(force = false)
                 }
@@ -430,9 +463,38 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         reloadLibraryState()
         refreshCacheSize()
         checkAppUpdate()
+        initialRestoredItem?.let { restored ->
+            loadWaveformForItem(restored)
+            viewModelScope.launch(Dispatchers.IO) {
+                val q = buildQueueFor(restored).let { list ->
+                    if (list.any { it.id == restored.id }) list else listOf(restored) + list
+                }
+                _ui.update { cur ->
+                    if (cur.currentPlayerItem?.id == restored.id && cur.playerQueue.isEmpty()) {
+                        cur.copy(playerQueue = q)
+                    } else cur
+                }
+            }
+            if (_ui.value.autoLyrics) loadLyricsForCurrent(force = false)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val recovered = runCatching { libraryRepo.scanPublicDownloads() }.getOrDefault(0)
             if (recovered > 0) reloadLibraryState()
+        }
+    }
+
+    private fun loadWaveformForItem(item: MediaItem?) {
+        waveformJob?.cancel()
+        if (item == null) {
+            _ui.update { it.copy(currentWaveform = emptyList()) }
+            return
+        }
+        _ui.update { it.copy(currentWaveform = WaveformRepo.placeholder(item.id)) }
+        waveformJob = viewModelScope.launch(Dispatchers.IO) {
+            val wf = WaveformRepo.getWaveform(app, item)
+            _ui.update { cur ->
+                if (cur.currentPlayerItem?.id == item.id) cur.copy(currentWaveform = wf) else cur
+            }
         }
     }
 
@@ -450,7 +512,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     _playerFlow.value = ctrl
                     // Re-sync mini-player if audio was already playing in background service
                     val activeId = ctrl.currentMediaItem?.mediaId
-                    if (activeId != null && _ui.value.currentPlayerItem == null) {
+                    if (activeId != null && (_ui.value.currentPlayerItem == null || pendingRestoredAudio)) {
+                        pendingRestoredAudio = false
                         viewModelScope.launch(Dispatchers.IO) {
                             val item = libraryRepo.get(activeId) ?: return@launch
                             val q = buildQueueFor(item)
@@ -465,9 +528,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                                     playerQueue = q,
                                 )
                             }
+                            loadWaveformForItem(item)
                         }
                     } else if (activeId == null && _ui.value.currentPlayerItem == null) {
-                        // Restore last played audio song & exact paused position on cold launch
+                        // Fallback restore if library item became available after scan
                         val savedId = prefs.getString("last_track_id", null)
                         val savedPos = prefs.getLong("last_track_pos_ms", 0L).coerceAtLeast(0L)
                         if (!savedId.isNullOrBlank()) {
@@ -495,6 +559,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                                             playerQueue = q,
                                         )
                                     }
+                                    loadWaveformForItem(item)
                                     if (_ui.value.autoLyrics) loadLyricsForCurrent(force = false)
                                 }
                             }
@@ -572,20 +637,26 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
                 val isArm64 = Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
                 val assets = json.optJSONArray("assets")
-                var arm64Asset: Triple<String, String, Long>? = null
-                var univAsset: Triple<String, String, Long>? = null
-                var anyApkAsset: Triple<String, String, Long>? = null
+                data class ApkAsset(val name: String, val url: String, val size: Long, val sha256: String?)
+                var arm64Asset: ApkAsset? = null
+                var univAsset: ApkAsset? = null
+                var anyApkAsset: ApkAsset? = null
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val a = assets.optJSONObject(i) ?: continue
                         val name = a.optString("name", "")
                         val dlUrl = a.optString("browser_download_url", "")
                         val sz = a.optLong("size", 0L)
+                        val rawDigest = a.optString("digest", "").trim()
+                        val sha = if (rawDigest.startsWith("sha256:", ignoreCase = true)) {
+                            rawDigest.substring(7).lowercase(Locale.ROOT)
+                                .takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
+                        } else null
                         if (name.endsWith(".apk", ignoreCase = true) && dlUrl.isNotBlank()) {
-                            val t3 = Triple(name, dlUrl, sz)
-                            if (name.contains("arm64", ignoreCase = true)) arm64Asset = t3
-                            else if (name.equals("SaveNook.apk", ignoreCase = true)) univAsset = t3
-                            if (anyApkAsset == null) anyApkAsset = t3
+                            val asset = ApkAsset(name, dlUrl, sz, sha)
+                            if (name.contains("arm64", ignoreCase = true)) arm64Asset = asset
+                            else if (name.equals("SaveNook.apk", ignoreCase = true)) univAsset = asset
+                            if (anyApkAsset == null) anyApkAsset = asset
                         }
                     }
                 }
@@ -596,9 +667,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         it.copy(
                             appUpdateTag = tag,
                             appUpdateUrl = htmlUrl.ifBlank { null },
-                            appUpdateApkName = chosen?.first,
-                            appUpdateApkUrl = chosen?.second,
-                            appUpdateApkSize = chosen?.third ?: 0L,
+                            appUpdateApkName = chosen?.name,
+                            appUpdateApkUrl = chosen?.url,
+                            appUpdateApkSize = chosen?.size ?: 0L,
+                            appUpdateApkSha256 = chosen?.sha256,
                             appUpdateNotes = body,
                             appUpdateChecking = false,
                             appUpdateError = null,
@@ -664,10 +736,22 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
         val updatesDir = File(app.cacheDir, "updates").apply { mkdirs() }
         val finalFile = File(updatesDir, "${st.appUpdateTag ?: "new"}_$apkName")
-        // If already downloaded & valid APK, launch installer immediately
-        if (finalFile.exists() && finalFile.length() > 1_000_000L &&
-            (st.appUpdateApkSize <= 0L || finalFile.length() == st.appUpdateApkSize)
-        ) {
+        // If already downloaded & valid APK (size + optional SHA-256), launch installer immediately
+        val cachedValid = finalFile.exists() && finalFile.length() > 1_000_000L &&
+            (st.appUpdateApkSize <= 0L || finalFile.length() == st.appUpdateApkSize) &&
+            (st.appUpdateApkSha256.isNullOrBlank() || runCatching {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                finalFile.inputStream().buffered(32 * 1024).use { ins ->
+                    val b = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = ins.read(b)
+                        if (n < 0) break
+                        md.update(b, 0, n)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) } == st.appUpdateApkSha256
+            }.getOrDefault(false))
+        if (cachedValid) {
             _ui.update { it.copy(appUpdateReadyPath = finalFile.absolutePath) }
             return
         }
@@ -716,9 +800,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     if (activeConn.responseCode !in 200..299) {
                         throw IllegalStateException("HTTP ${activeConn.responseCode}")
                     }
-                    val total = activeConn.contentLengthLong.takeIf { it > 0L } ?: st.appUpdateApkSize
+                    val hdrLen = activeConn.contentLengthLong.takeIf { it > 0L } ?: 0L
+                    val total = if (hdrLen > 0L) hdrLen else st.appUpdateApkSize
                     var downloaded = 0L
                     var lastEmit = 0L
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
                     activeConn.inputStream.buffered(32 * 1024).use { input ->
                         tmpFile.outputStream().buffered(32 * 1024).use { output ->
                             val buf = ByteArray(32 * 1024)
@@ -727,6 +813,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
                                 downloaded += n
                                 val now = System.currentTimeMillis()
                                 if (now - lastEmit >= 120L) {
@@ -743,9 +830,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
-                    // Sanity check: must be >1MB and start with ZIP/APK magic header (PK\x03\x04)
-                    if (tmpFile.length() < 1_000_000L) {
-                        throw IllegalStateException("Incomplete APK (${tmpFile.length()} B)")
+                    // Strict integrity verification: size against Content-Length & GitHub asset size, SHA-256 digest, plus ZIP/APK magic header
+                    val actualLen = tmpFile.length()
+                    if (actualLen < 1_000_000L) {
+                        throw IllegalStateException("Incomplete APK ($actualLen B)")
+                    }
+                    if (hdrLen > 0L && actualLen != hdrLen) {
+                        throw IllegalStateException("Incomplete APK ($actualLen / $hdrLen B)")
+                    }
+                    if (st.appUpdateApkSize > 0L && actualLen != st.appUpdateApkSize) {
+                        throw IllegalStateException("APK size mismatch ($actualLen / ${st.appUpdateApkSize} B)")
+                    }
+                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!st.appUpdateApkSha256.isNullOrBlank() && actualSha256 != st.appUpdateApkSha256) {
+                        throw IllegalStateException("APK SHA-256 mismatch")
                     }
                     val header = ByteArray(4)
                     tmpFile.inputStream().use { it.read(header) }
@@ -1136,6 +1234,52 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setTheme(themeId: String) {
         prefs.edit().putString("theme", themeId).apply()
         _ui.update { it.copy(themeId = themeId) }
+    }
+
+    fun setStudioOpen(open: Boolean) {
+        _ui.update { it.copy(studioOpen = open) }
+    }
+
+    fun setActiveTrackStyle(style: String) {
+        if (style !in setOf("border", "theme_fill", "cover_fill", "cover_flow")) return
+        prefs.edit().putString("active_track_style", style).apply()
+        _ui.update { it.copy(activeTrackStyle = style) }
+    }
+
+    fun setMiniPlayerStyle(style: String) {
+        if (style !in setOf("default", "theme_fill", "cover_fill", "cover_flow")) return
+        prefs.edit().putString("mini_player_style", style).apply()
+        _ui.update { it.copy(miniPlayerStyle = style) }
+    }
+
+    fun setPlayerBgStyle(style: String) {
+        if (style !in setOf("flow", "static", "theme", "dark")) return
+        prefs.edit().putString("player_bg_style", style).apply()
+        _ui.update { it.copy(playerBgStyle = style) }
+    }
+
+    fun setFlowMotion(mode: String) {
+        if (mode !in setOf("playing", "always", "off")) return
+        prefs.edit().putString("flow_motion", mode).apply()
+        _ui.update { it.copy(flowMotion = mode) }
+    }
+
+    fun setSeekbarStyle(style: String) {
+        if (style !in setOf("sleek", "waveform", "squiggly", "slim")) return
+        prefs.edit().putString("seekbar_style", style).apply()
+        _ui.update { it.copy(seekbarStyle = style) }
+    }
+
+    fun setMiniSeekbarStyle(style: String) {
+        if (style !in setOf("sleek", "waveform", "squiggly", "slim")) return
+        prefs.edit().putString("mini_seekbar_style", style).apply()
+        _ui.update { it.copy(miniSeekbarStyle = style) }
+    }
+
+    fun toggleReducedMotion() {
+        val next = !_ui.value.reducedMotion
+        prefs.edit().putBoolean("reduced_motion", next).apply()
+        _ui.update { it.copy(reducedMotion = next) }
     }
 
     fun setIcon(iconId: String) {
@@ -1699,6 +1843,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 lyricsResult = LyricsResult(),
             )
         }
+        loadWaveformForItem(item)
         // Only send state-changing IPC calls so SystemUI / Dynamic Island never get spammed
         if (p.volume < 0.99f) p.volume = 1f
         val wantRepeat = toExoRepeatMode(cur.repeatMode)
@@ -1838,8 +1983,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 isPlaying = false,
                 positionMs = 0L,
                 durationMs = 0L,
+                currentWaveform = emptyList(),
             )
         }
+        waveformJob?.cancel()
     }
 
     fun togglePlayPause() {
@@ -1951,6 +2098,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 lyricsResult = LyricsResult(),
             )
         }
+        loadWaveformForItem(nextItem)
         p.volume = 1f
         p.setMediaItems(q.map { buildExoItem(it) }, nextIdx, 0L)
         p.prepare()

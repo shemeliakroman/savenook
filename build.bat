@@ -6,7 +6,7 @@ where py >nul 2>nul || set PY=python
 %PY% -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --name "SaveNook" --icon icon.ico ^
   --add-data "icon.ico;." --add-data "icon.png;." --add-data "icons;icons" ^
-  --add-data "desktop_ui.html;." --add-data "desktop_icons.js;." ^
+  --add-data "desktop_ui.html;." --add-data "desktop_icons.js;." --add-data "desktop_fx.js;." ^
   --collect-data customtkinter ^
   --hidden-import desktop_app --hidden-import webview ^
   --collect-all webview --collect-all clr_loader --collect-all pythonnet ^

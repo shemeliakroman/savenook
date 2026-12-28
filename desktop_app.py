@@ -1,10 +1,13 @@
 """SaveNook Desktop — Modern embedded WebView2 app (Android-matched UI + true in-app player)."""
+import array
 import base64
 import ctypes
 from ctypes import wintypes
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -25,7 +28,7 @@ from i18n import LANGS, detect_lang, get_lang, set_lang, t
 from library import Library, _save_cropped_thumb, extract_yt_id, make_id
 import lyrics as sn_lyrics
 import platforms
-from player import EQ_PRESETS, MIME_MAP, LanTransferServer
+from player import EQ_PRESETS, MIME_MAP, LanTransferServer, _parse_range
 import qr_gen
 import themes
 import win_native
@@ -163,6 +166,13 @@ class DesktopController:
         self.s.setdefault("repeat_mode", "off")
         self.s.setdefault("shuffle", False)
         self.s.setdefault("autonext", True)
+        self.s.setdefault("active_track_style", "border")
+        self.s.setdefault("mini_player_style", "default")
+        self.s.setdefault("player_bg_style", "flow")
+        self.s.setdefault("flow_motion", "playing")
+        self.s.setdefault("seekbar_style", "sleek")
+        self.s.setdefault("mini_seekbar_style", "sleek")
+        self.s.setdefault("reduced_motion", False)
 
         lang_pref = self.s.get("lang", "auto")
         if lang_pref == "auto" or lang_pref not in LANGS:
@@ -183,6 +193,10 @@ class DesktopController:
         self._remux_dir = core.APP_DIR / "remux_cache"
         self._remux_dir.mkdir(parents=True, exist_ok=True)
         self._remux_lock = threading.Lock()
+        self._wave_dir = core.APP_DIR / "waveforms"
+        self._wave_dir.mkdir(parents=True, exist_ok=True)
+        self._wave_mem = {}
+        self._wave_lock = threading.Lock()
         self._subs_cache = {}
         self._ytdlp_lock = threading.Lock()
 
@@ -910,7 +924,12 @@ class DesktopController:
                         raise self.core.DownloadCancelled()
                     dl_entries, ep_failed = self.core._collect_entries(info)
                     failed += ep_failed
+                    existing_here = 0
                     for fp, entry_info in dl_entries:
+                        if not fp or not os.path.isfile(fp) or os.path.getsize(fp) <= 0:
+                            failed += 1
+                            continue
+                        existing_here += 1
                         ok_paths.append(fp)
                         item = self.library.add_from_download(fp, entry_info, s["mode"], self.ffmpeg)
                         if item:
@@ -923,8 +942,9 @@ class DesktopController:
                                 s["format"],
                             )
                             self.library.record_download_stat(1)
-                    if not dl_entries and ep_failed == 0:
-                        failed += 1
+                    if (not dl_entries or existing_here == 0) and ep_failed == 0:
+                        if existing_here == 0 and not dl_entries:
+                            failed += 1
                         errors.append(f"{u}: no files saved")
                 except self.core.DownloadCancelled:
                     raise
@@ -968,6 +988,7 @@ class DesktopController:
             self.dl_status = t("cancelled")
             self.dl_status_kind = "muted"
             self.emit("download", self._dl_snap())
+            self._maybe_next_queue(allow_power=False)
         except Exception as e:
             self._cleanup_parts()
             self.busy = False
@@ -1123,16 +1144,22 @@ class DesktopController:
             notes = (data.get("body") or "").strip()
             exe_url = ""
             exe_size = 0
+            exe_sha256 = ""
             for a in data.get("assets") or []:
                 name = (a.get("name") or "").lower()
                 dl = (a.get("browser_download_url") or "").strip()
                 if name.endswith(".exe") and dl:
                     exe_url = dl
                     exe_size = int(a.get("size") or 0)
+                    dig = (a.get("digest") or "").strip().lower()
+                    exe_sha256 = dig[7:] if dig.startswith("sha256:") else ""
                     if name == "savenook.exe":
                         break
             if tag and self.core.ver_tuple(tag) > self.core.ver_tuple(self.core.APP_VERSION):
-                self.app_update = {"tag": tag, "html_url": html_url, "exe_url": exe_url, "exe_size": exe_size, "notes": notes}
+                self.app_update = {
+                    "tag": tag, "html_url": html_url, "exe_url": exe_url,
+                    "exe_size": exe_size, "exe_sha256": exe_sha256, "notes": notes,
+                }
                 self.emit("engine", self._engine_snapshot())
                 if manual:
                     self.emit("open_update_modal", self.app_update)
@@ -1162,9 +1189,12 @@ class DesktopController:
             tmp_exe = os.path.join(tempfile.gettempdir(), f"SaveNook_update_{safe_tag}.exe")
             try:
                 req = urllib.request.Request(exe_url, headers={"User-Agent": f"{self.core.APP_NAME}/{self.core.APP_VERSION}", "Accept": "application/octet-stream"})
+                expected_sha = (self.app_update.get("exe_sha256") or "").strip().lower()
+                hasher = hashlib.sha256()
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     hl = resp.headers.get("Content-Length")
-                    tot = int(hl) if hl and hl.isdigit() else exe_size
+                    hdr_tot = int(hl) if hl and hl.isdigit() else 0
+                    tot = hdr_tot or exe_size
                     done = 0
                     last_t = 0.0
                     with open(tmp_exe, "wb") as out:
@@ -1175,14 +1205,22 @@ class DesktopController:
                             if not chunk:
                                 break
                             out.write(chunk)
+                            hasher.update(chunk)
                             done += len(chunk)
                             now_t = time.monotonic()
                             if now_t - last_t >= 0.12:
                                 last_t = now_t
                                 self.app_upd_dl.update(progress=(min(1.0, done / tot) if tot else 0.0), done=done, total=tot)
                                 self.emit("engine", self._engine_snapshot())
-                if os.path.getsize(tmp_exe) < 1_000_000:
-                    raise ValueError("Incomplete download")
+                actual_sz = os.path.getsize(tmp_exe)
+                if actual_sz < 1_000_000:
+                    raise ValueError(f"Incomplete download ({actual_sz} B)")
+                if hdr_tot > 0 and actual_sz != hdr_tot:
+                    raise ValueError(f"Incomplete download ({actual_sz} / {hdr_tot} B)")
+                if exe_size > 0 and actual_sz != exe_size:
+                    raise ValueError(f"Size mismatch ({actual_sz} / {exe_size} B)")
+                if expected_sha and hasher.hexdigest().lower() != expected_sha:
+                    raise ValueError("SHA-256 verification failed")
                 with open(tmp_exe, "rb") as f:
                     if f.read(2) != b"MZ":
                         raise ValueError("Invalid executable")
@@ -1291,6 +1329,77 @@ class DesktopController:
         self._subs_cache[iid] = data
         return data
 
+    def get_waveform(self, item, bins=56):
+        """Return 56 normalized audio amplitude bars (SoundCloud waveform) with disk cache."""
+        iid = item["id"]
+        with self._wave_lock:
+            if iid in self._wave_mem:
+                return self._wave_mem[iid]
+        cache_file = self._wave_dir / f"{iid}.json"
+        if cache_file.exists() and cache_file.stat().st_size > 16:
+            try:
+                arr = json.loads(cache_file.read_text("utf-8"))
+                if isinstance(arr, list) and len(arr) >= 16:
+                    with self._wave_lock:
+                        self._wave_mem[iid] = arr
+                    return arr
+            except Exception:
+                pass
+
+        path = item.get("path") or ""
+        bars = None
+        if self.ffmpeg and path and os.path.exists(path):
+            try:
+                cmd = [
+                    self.ffmpeg, "-v", "error", "-i", path, "-vn",
+                    "-t", "600", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1",
+                ]
+                r = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=NO_WINDOW)
+                raw = r.stdout
+                if r.returncode == 0 and len(raw) >= bins * 4:
+                    samples = array.array("h")
+                    samples.frombytes(raw[: len(raw) & ~1])
+                    total = len(samples)
+                    step = max(1, total // bins)
+                    peaks = []
+                    for i in range(bins):
+                        s0 = i * step
+                        s1 = min(total, s0 + step)
+                        if s1 <= s0:
+                            peaks.append(0.05)
+                            continue
+                        stride = max(1, (s1 - s0) // 160)
+                        acc = 0.0
+                        cnt = 0
+                        for k in range(s0, s1, stride):
+                            v = samples[k] / 32768.0
+                            acc += v * v
+                            cnt += 1
+                        peaks.append(math.sqrt(acc / max(1, cnt)))
+                    mx = max(peaks) if peaks else 1.0
+                    mx = max(mx, 0.02)
+                    bars = [round(max(0.14, min(1.0, 0.14 + (min(1.0, p / mx) ** 0.68) * 0.86)), 3) for p in peaks]
+            except Exception:
+                bars = None
+
+        if not bars:
+            # Deterministic smooth musical-envelope fallback
+            h = int(hashlib.sha1(iid.encode("utf-8")).hexdigest()[:8], 16) or 1337
+            bars = []
+            for i in range(bins):
+                h = (h * 1664525 + 1013904223) & 0xFFFFFFFF
+                rnd = (h & 0xFFFF) / 65535.0
+                env = max(0.28, math.sin((i / float(bins)) * math.pi))
+                bars.append(round(max(0.16, min(0.96, 0.22 + rnd * 0.68 * env)), 3))
+
+        with self._wave_lock:
+            self._wave_mem[iid] = bars
+        try:
+            cache_file.write_text(json.dumps(bars), "utf-8")
+        except OSError:
+            pass
+        return bars
+
     # ------------------------------------------------------------ Library import helpers
     def _finish_import_report(self, added, skipped):
         self.lib_scanning = False
@@ -1353,6 +1462,7 @@ class DesktopController:
         ctrl = self
         ui_html_path = self._res("desktop_ui.html")
         icons_js_path = self._res("desktop_icons.js")
+        fx_js_path = self._res("desktop_fx.js")
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -1380,26 +1490,20 @@ class DesktopController:
             def _stream_file(self, path, mime):
                 size = os.path.getsize(path)
                 rng = self.headers.get("Range")
-                start, end = 0, size - 1
+                start, end = 0, max(0, size - 1)
                 code = 200
-                if rng and rng.startswith("bytes="):
-                    m = re.match(r"bytes=(\d*)-(\d*)", rng)
-                    if m:
-                        s_s, e_s = m.group(1), m.group(2)
-                        if s_s:
-                            start = int(s_s)
-                        if e_s:
-                            end = min(int(e_s), size - 1)
-                        elif not s_s:
-                            start = max(0, size - int(e_s or 0))
-                        if start < 0 or start >= size or end < start:
-                            self.send_response(416)
-                            self.send_header("Content-Range", f"bytes */{size}")
-                            self.send_header("Content-Length", "0")
-                            self.end_headers()
-                            return
+                if rng:
+                    parsed = _parse_range(rng, size)
+                    if parsed == "invalid":
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if isinstance(parsed, tuple):
+                        start, end = parsed
                         code = 206
-                length = end - start + 1
+                length = (end - start + 1) if size > 0 else 0
                 self.send_response(code)
                 self.send_header("Content-Type", mime)
                 self.send_header("Accept-Ranges", "bytes")
@@ -1437,6 +1541,16 @@ class DesktopController:
 
                 if path == "/icons.js":
                     raw = Path(icons_js_path).read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+
+                if path == "/fx.js":
+                    raw = Path(fx_js_path).read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/javascript; charset=utf-8")
                     self.send_header("Content-Length", str(len(raw)))
@@ -1497,6 +1611,15 @@ class DesktopController:
                         return
                     res = sn_lyrics.get_lyrics(ctrl.core.APP_DIR, it, fetch_online=(force or bool(ctrl.s.get("auto_lyrics", True))))
                     self._send_json(res)
+                    return
+
+                if path.startswith("/api/waveform/"):
+                    iid = path[len("/api/waveform/"):]
+                    it = ctrl.library.get(iid)
+                    if not it:
+                        self._send_json({"bars": []})
+                        return
+                    self._send_json({"bars": ctrl.get_waveform(it)})
                     return
 
                 if path.startswith("/media/"):
@@ -1764,16 +1887,45 @@ class DesktopController:
                                     base, q = base.split("?", 1)
                                     q = "?" + q
                                 data = json.loads(ctrl.core.http_get(f"{base}/api/items{q}", 12).decode("utf-8"))
-                                items_r = data.get("items") or []
+                                items_r = data if isinstance(data, list) else (data.get("items") or [])
                                 got = 0
                                 out_dir = ctrl.s.get("folder") or ctrl.core.DEFAULTS["folder"]
                                 os.makedirs(out_dir, exist_ok=True)
                                 for r in items_r[:30]:
                                     fname = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", r.get("name") or f"{r.get('id')}.mp3")
                                     dst = os.path.join(out_dir, fname)
-                                    blob = ctrl.core.http_get(f"{base}/file/{r['id']}{q}", 90)
-                                    with open(dst, "wb") as f:
-                                        f.write(blob)
+                                    tmp_dst = dst + ".snpart"
+                                    expected_sz = int(r.get("size") or 0)
+                                    ok_dl = False
+                                    for ep in ("dl", "file"):
+                                        try:
+                                            req_w = urllib.request.Request(f"{base}/{ep}/{r['id']}{q}", headers={"User-Agent": f"{ctrl.core.APP_NAME}/{ctrl.core.APP_VERSION}"})
+                                            with urllib.request.urlopen(req_w, timeout=90) as resp_w:
+                                                hl_w = resp_w.headers.get("Content-Length")
+                                                hdr_sz = int(hl_w) if hl_w and hl_w.isdigit() else 0
+                                                written = 0
+                                                with open(tmp_dst, "wb") as f_out:
+                                                    while True:
+                                                        ch = resp_w.read(65536)
+                                                        if not ch:
+                                                            break
+                                                        f_out.write(ch)
+                                                        written += len(ch)
+                                                want = hdr_sz or expected_sz
+                                                if written > 0 and (want <= 0 or written == want):
+                                                    os.replace(tmp_dst, dst)
+                                                    ok_dl = True
+                                                    break
+                                        except Exception:
+                                            pass
+                                        finally:
+                                            if os.path.exists(tmp_dst):
+                                                try:
+                                                    os.remove(tmp_dst)
+                                                except OSError:
+                                                    pass
+                                    if not ok_dl:
+                                        continue
                                     kind_r = "audio" if Path(dst).suffix.lower() in (".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg", ".aac") else "video"
                                     ctrl.library.add_from_download(dst, {"title": r.get("title") or Path(dst).stem}, kind_r, ctrl.ffmpeg)
                                     got += 1
@@ -2089,8 +2241,26 @@ def run_desktop_app(core_module):
         min_size=(720, 620),
         background_color=pal["bg"],
         text_select=True,
+        hidden=True,
     )
     ctrl.window = win
+    shown_once = {"v": False}
+
+    def _reveal_cleanly():
+        if shown_once["v"]:
+            return
+        shown_once["v"] = True
+        try:
+            ico = ctrl._resolve_icon_path()
+            _set_win_titlebar_theme(core_module.APP_NAME, dark=(pal["mode"] == "dark"), ico_path=ico, window=win)
+            win.show()
+            _set_win_titlebar_theme(core_module.APP_NAME, dark=(pal["mode"] == "dark"), ico_path=ico, window=win)
+        except Exception:
+            try:
+                win.show()
+            except Exception:
+                pass
+        ctrl._sync_tray()
 
     def on_shown():
         ico = ctrl._resolve_icon_path()
@@ -2098,6 +2268,18 @@ def run_desktop_app(core_module):
         ctrl._sync_tray()
 
     def on_loaded():
+        # Set WebView2 DefaultBackgroundColor to match theme & reveal window cleanly without white flash
+        try:
+            from webview.platforms import winforms
+            from System.Drawing import ColorTranslator
+            form = winforms.BrowserView.instances.get(win.uid)
+            if form is not None and getattr(form, "browser", None) is not None:
+                wv = getattr(form.browser, "webview", None)
+                if wv is not None:
+                    wv.DefaultBackgroundColor = ColorTranslator.FromHtml(pal["bg"])
+        except Exception:
+            pass
+        threading.Timer(0.06, _reveal_cleanly).start()
         try:
             from webview.dom import DOMEventHandler
 
@@ -2110,6 +2292,9 @@ def run_desktop_app(core_module):
             win.dom.document.events.drop += DOMEventHandler(_on_drop, prevent_default=False, stop_propagation=False)
         except Exception:
             pass
+
+    # Fallback reveal timer in case loaded takes too long
+    threading.Timer(1.5, _reveal_cleanly).start()
 
     def on_closing():
         if not ctrl._closing and ctrl.s.get("tray_minimize", False) and ctrl._tray is not None:

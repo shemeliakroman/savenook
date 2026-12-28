@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.4.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -45,13 +45,14 @@ APP_DIR = _APPDATA_ROOT / "SaveNook"
 
 
 def migrate_legacy_appdata(legacy_dir, new_dir):
-    """Copy settings, library, thumbs, and yt-dlp.pyz from legacy YTDownloader folder once."""
+    """Copy missing settings, library, thumbs, and yt-dlp.pyz from legacy YTDownloader folder once."""
     legacy_dir = Path(legacy_dir)
     new_dir = Path(new_dir)
     new_dir.mkdir(parents=True, exist_ok=True)
     if not legacy_dir.exists() or legacy_dir.resolve() == new_dir.resolve():
         return False
-    if (new_dir / "settings.json").exists() or (new_dir / "library.json").exists():
+    marker = new_dir / ".legacy_migrated"
+    if marker.exists():
         return False
     copied = False
     for name in ("settings.json", "library.json", "yt-dlp.pyz"):
@@ -65,12 +66,25 @@ def migrate_legacy_appdata(legacy_dir, new_dir):
                 pass
     src_thumbs = legacy_dir / "thumbs"
     dst_thumbs = new_dir / "thumbs"
-    if src_thumbs.is_dir() and not dst_thumbs.exists():
-        try:
-            shutil.copytree(src_thumbs, dst_thumbs)
-            copied = True
-        except OSError:
-            pass
+    if src_thumbs.is_dir():
+        if not dst_thumbs.exists():
+            try:
+                shutil.copytree(src_thumbs, dst_thumbs)
+                copied = True
+            except OSError:
+                pass
+        else:
+            for tf in src_thumbs.iterdir():
+                if tf.is_file() and not (dst_thumbs / tf.name).exists():
+                    try:
+                        shutil.copy2(tf, dst_thumbs / tf.name)
+                        copied = True
+                    except OSError:
+                        pass
+    try:
+        marker.write_text("1", encoding="utf-8")
+    except OSError:
+        pass
     return copied
 
 
@@ -211,6 +225,13 @@ DEFAULTS = {
     "start_tab": "download",
     "last_audio_id": "",
     "last_audio_pos": 0.0,
+    "active_track_style": "border",
+    "mini_player_style": "default",
+    "player_bg_style": "flow",
+    "flow_motion": "playing",
+    "seekbar_style": "sleek",
+    "mini_seekbar_style": "sleek",
+    "reduced_motion": False,
 }
 
 
@@ -3782,12 +3803,15 @@ class App(ctk.CTk):
                 notes = (data.get("body") or "").strip()
                 exe_url = ""
                 exe_size = 0
+                exe_sha256 = ""
                 for a in data.get("assets") or []:
                     name = (a.get("name") or "").lower()
                     dl = (a.get("browser_download_url") or "").strip()
                     if name.endswith(".exe") and dl:
                         exe_url = dl
                         exe_size = int(a.get("size") or 0)
+                        dig = (a.get("digest") or "").strip().lower()
+                        exe_sha256 = dig[7:] if dig.startswith("sha256:") else ""
                         if name == "savenook.exe":
                             break
                 if tag and ver_tuple(tag) > ver_tuple(APP_VERSION):
@@ -3796,6 +3820,7 @@ class App(ctk.CTk):
                         "html_url": html_url,
                         "exe_url": exe_url,
                         "exe_size": exe_size,
+                        "exe_sha256": exe_sha256,
                         "notes": notes,
                     }
                     self.msgs.put(("app_update", (info, manual, on_done_widget)))
@@ -3980,6 +4005,8 @@ class App(ctk.CTk):
                         tot = int(hdr_len) if hdr_len and hdr_len.isdigit() else exe_size
                         done = 0
                         last_t = 0.0
+                        import hashlib
+                        hasher = hashlib.sha256()
                         with open(tmp_exe, "wb") as out:
                             while True:
                                 if cancel_evt.is_set():
@@ -3988,14 +4015,23 @@ class App(ctk.CTk):
                                 if not chunk:
                                     break
                                 out.write(chunk)
+                                hasher.update(chunk)
                                 done += len(chunk)
                                 now_t = time.monotonic()
                                 if now_t - last_t >= 0.1:
                                     last_t = now_t
                                     frac = min(1.0, done / tot) if tot > 0 else 0.0
                                     upd_q.put(("prog", (frac, done, tot)))
-                    if os.path.getsize(tmp_exe) < 1_000_000:
+                    actual_sz = os.path.getsize(tmp_exe)
+                    if actual_sz < 1_000_000:
                         raise ValueError("Incomplete download")
+                    if tot > 0 and actual_sz != tot:
+                        raise ValueError(f"Incomplete download ({actual_sz}/{tot} B)")
+                    if exe_size > 0 and actual_sz != exe_size:
+                        raise ValueError(f"Size mismatch ({actual_sz}/{exe_size} B)")
+                    exp_sha = (info.get("exe_sha256") or "").strip().lower()
+                    if exp_sha and hasher.hexdigest().lower() != exp_sha:
+                        raise ValueError("SHA-256 verification failed")
                     with open(tmp_exe, "rb") as f:
                         if f.read(2) != b"MZ":
                             raise ValueError("Invalid executable file")
@@ -4137,6 +4173,7 @@ class App(ctk.CTk):
                     self._set_busy(False)
                     self._bar(0)
                     self._status(t("cancelled"))
+                    self._maybe_next_queue_or_power(allow_power=False)
                 elif kind == "tools":
                     self.ffmpeg, self.deno = find_ffmpeg(), find_deno()
                     self.install_btn.configure(state="normal", text=t("install"))

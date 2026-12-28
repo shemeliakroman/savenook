@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.YTDownloader" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">#141418</item>
-        <item name="android:navigationBarColor">#141418</item>
-        <item name="android:windowBackground">#141418</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:windowBackground">#000000</item>
     </style>
 
     <style name="Theme.SaveNook.QuickShare" parent="android:Theme.Material.NoActionBar">

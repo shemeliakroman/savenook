@@ -805,6 +805,18 @@ class LibraryRepo private constructor(private val context: Context) {
             })
         }
         root.put("synced_playlists", sArr)
+        val hArr = JSONArray()
+        history.take(100).forEach { h ->
+            hArr.put(JSONObject().apply {
+                put("url", h.url)
+                put("title", h.title)
+                put("platform", h.platform)
+                put("mode", h.mode)
+                put("format", h.format)
+                put("ts", h.tsMs / 1000.0)
+            })
+        }
+        root.put("history", hArr)
         root.toString(2)
     }
 
@@ -814,20 +826,44 @@ class LibraryRepo private constructor(private val context: Context) {
         synchronized(lock) {
             val existingKeys = items.mapNotNull { it.sourceUrl?.let(::canonicalKey) }.toSet()
             val urlToId = items.filter { !it.sourceUrl.isNullOrBlank() }.associate { canonicalKey(it.sourceUrl) to it.id }
+            val favKeys = HashSet<String>()
             val iArr = root.optJSONArray("items") ?: JSONArray()
             for (i in 0 until iArr.length()) {
-                val u = iArr.optJSONObject(i)?.optString("url").orEmpty()
-                if (u.isNotBlank() && canonicalKey(u) !in existingKeys) missing++
+                val obj = iArr.optJSONObject(i) ?: continue
+                val u = obj.optString("url").trim()
+                if (u.isBlank()) continue
+                val ck = canonicalKey(u)
+                if (obj.optBoolean("favorite", false)) favKeys.add(ck)
+                if (ck !in existingKeys) missing++
+            }
+            if (favKeys.isNotEmpty()) {
+                for (idx in items.indices) {
+                    val cur = items[idx]
+                    val ck = cur.sourceUrl?.let(::canonicalKey)
+                    if (ck != null && ck in favKeys && !cur.favorite) {
+                        items[idx] = cur.copy(favorite = true)
+                    }
+                }
             }
             val pArr = root.optJSONArray("playlists") ?: JSONArray()
             for (i in 0 until pArr.length()) {
                 val o = pArr.optJSONObject(i) ?: continue
                 val nm = o.optString("name").trim()
-                if (nm.isBlank() || playlists.any { it.name.equals(nm, ignoreCase = true) }) continue
+                if (nm.isBlank()) continue
                 val uArr = o.optJSONArray("urls") ?: JSONArray()
-                val ids = (0 until uArr.length()).mapNotNull { urlToId[canonicalKey(uArr.optString(it))] }
-                playlists.add(UserPlaylist(makeId("$nm:${System.currentTimeMillis()}:$plAdded"), nm.take(60), ids))
-                plAdded++
+                val ids = (0 until uArr.length()).mapNotNull { urlToId[canonicalKey(uArr.optString(it))] }.distinct()
+                val exIdx = playlists.indexOfFirst { it.name.equals(nm, ignoreCase = true) }
+                if (exIdx >= 0) {
+                    val ex = playlists[exIdx]
+                    val merged = (ex.itemIds + ids).distinct()
+                    if (merged.size > ex.itemIds.size) {
+                        playlists[exIdx] = ex.copy(itemIds = merged)
+                        plAdded++
+                    }
+                } else if (ids.isNotEmpty()) {
+                    playlists.add(UserPlaylist(makeId("$nm:${System.currentTimeMillis()}:$plAdded"), nm.take(60), ids))
+                    plAdded++
+                }
             }
             val sArr = root.optJSONArray("synced_playlists") ?: JSONArray()
             for (i in 0 until sArr.length()) {
@@ -838,6 +874,39 @@ class LibraryRepo private constructor(private val context: Context) {
                 if (syncedPlaylists.any { it.id == sid }) continue
                 syncedPlaylists.add(SyncedPlaylist(sid, o.optString("title", u).take(80), u, o.optString("mode", "audio"), o.optString("format", "mp3"), o.optString("quality", "best"), 0L))
                 spAdded++
+            }
+            val hArr = root.optJSONArray("history") ?: JSONArray()
+            val haveHist = history.map { canonicalKey(it.url) to it.title }.toHashSet()
+            var histAdded = false
+            for (i in 0 until minOf(hArr.length(), 100)) {
+                val o = hArr.optJSONObject(i) ?: continue
+                val hu = o.optString("url").trim()
+                if (hu.isBlank()) continue
+                val ht = o.optString("title", hu).take(160)
+                val hk = canonicalKey(hu) to ht
+                if (hk in haveHist) continue
+                val rawTs = o.optDouble("ts", 0.0)
+                val tsMs = when {
+                    rawTs > 1e12 -> rawTs.toLong()
+                    rawTs > 0.0 -> (rawTs * 1000.0).toLong()
+                    else -> System.currentTimeMillis()
+                }
+                history.add(
+                    HistoryEntry(
+                        url = hu,
+                        title = ht,
+                        platform = o.optString("platform", ""),
+                        tsMs = tsMs,
+                        mode = o.optString("mode", "video"),
+                        format = o.optString("format", ""),
+                    )
+                )
+                haveHist.add(hk)
+                histAdded = true
+            }
+            if (histAdded) {
+                history.sortByDescending { it.tsMs }
+                while (history.size > 200) history.removeAt(history.lastIndex)
             }
             saveLocked()
         }

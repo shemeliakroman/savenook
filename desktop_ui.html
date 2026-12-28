@@ -8,12 +8,24 @@
 :root {
   --bg:#141418; --card:#1e1e24; --card2:#2a2a32; --hover:#363642;
   --border:#30303c; --text:#f2f2f7; --muted:#8e8e9e;
-  --accent:#e5383b; --accent-h:#ff4b4e; --kofi:#ff5e5b;
+  --accent:#e5383b; --accent2:#ff6b6b; --accent-h:#ff4b4e; --kofi:#ff5e5b;
   --ok:#5cd67a; --warn:#f4a261; --err:#ff6b6b;
   --input:#16161c; --nav:#111116; --track:rgba(255,255,255,.20);
+  --cov-c1:229,56,59; --cov-c2:139,92,246; --cov-c3:16,16,26;
+  --fx1:28%; --fy1:28%; --fx2:74%; --fy2:68%;
 }
 *{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none}
 .ic{display:inline-block;vertical-align:middle;flex-shrink:0;fill:currentColor}
+.theme-bg-canvas{position:fixed;inset:0;width:100vw;height:100vh;z-index:0;pointer-events:none}
+#app{position:relative;z-index:1}
+body.theme-animated .topbar,
+body.theme-animated .mini-player.mp-default{background:color-mix(in srgb,var(--nav) 82%,transparent);backdrop-filter:blur(14px)}
+body.theme-animated .card,
+body.theme-animated .track-card:not(.playing),
+body.theme-animated .grid-card:not(.playing),
+body.theme-animated .pl-banner{background:color-mix(in srgb,var(--card) 80%,transparent);backdrop-filter:blur(10px)}
+body.theme-animated .settings-overlay,
+body.theme-animated .studio-overlay{background:color-mix(in srgb,var(--bg) 82%,transparent);backdrop-filter:blur(14px)}
 input,textarea,select{user-select:text;-webkit-user-select:text;font-family:inherit}
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:"Segoe UI Variable","Segoe UI",system-ui,-apple-system,sans-serif;font-size:13.5px}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
@@ -207,6 +219,135 @@ select.inp{cursor:pointer}
 }
 .track-card:hover{background:var(--card2)}
 .track-card.playing{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--card))}
+body.at-theme_fill .track-card.playing,
+body.at-theme_fill .grid-card.playing{
+  border-color:transparent;
+  background:linear-gradient(125deg, var(--accent), color-mix(in srgb, var(--accent2) 78%, var(--accent)));
+  color:#fff;
+}
+body.at-cover_fill .track-card.playing,
+body.at-cover_fill .grid-card.playing{
+  border-color:rgba(var(--cov-c1),.55);
+  background:linear-gradient(125deg, rgba(var(--cov-c1),.82), rgba(var(--cov-c2),.66) 55%, rgba(var(--cov-c3),.92));
+  color:#fff;
+}
+body.at-cover_flow .track-card.playing,
+body.at-cover_flow .grid-card.playing{
+  border-color:rgba(var(--cov-c1),.55);
+  background:
+    radial-gradient(circle at var(--fx1) var(--fy1), rgba(var(--cov-c1),.88), transparent 64%),
+    radial-gradient(circle at var(--fx2) var(--fy2), rgba(var(--cov-c2),.78), transparent 66%),
+    rgb(var(--cov-c3));
+  color:#fff;
+}
+body.at-theme_fill .track-card.playing .track-sub,
+body.at-cover_fill .track-card.playing .track-sub,
+body.at-cover_flow .track-card.playing .track-sub,
+body.at-theme_fill .grid-card.playing .track-sub,
+body.at-cover_fill .grid-card.playing .track-sub,
+body.at-cover_flow .grid-card.playing .track-sub{color:rgba(255,255,255,.82)}
+body.at-theme_fill .track-card.playing .play-sq,
+body.at-cover_fill .track-card.playing .play-sq,
+body.at-cover_flow .track-card.playing .play-sq{
+  background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.32);color:#fff;
+}
+body.at-theme_fill .track-card.playing .icon-btn,
+body.at-cover_fill .track-card.playing .icon-btn,
+body.at-cover_flow .track-card.playing .icon-btn{
+  background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.22);color:#fff;
+}
+
+/* Interactive fast-scrollbar on Library */
+#pageLibrary::-webkit-scrollbar{width:0;height:0}
+.fast-scroll{
+  position:fixed;top:62px;right:6px;bottom:86px;width:20px;z-index:22;
+  opacity:.22;transition:opacity .2s;cursor:pointer;
+}
+.fast-scroll:hover,.fast-scroll.active,.fast-scroll.dragging{opacity:1}
+.fast-scroll-track{
+  position:absolute;top:0;bottom:0;right:4px;width:3px;border-radius:99px;
+  background:color-mix(in srgb,var(--text) 10%,transparent);transition:width .15s;
+}
+.fast-scroll.dragging .fast-scroll-track{width:5px}
+.fast-scroll-thumb{
+  position:absolute;top:0;right:3px;width:5px;min-height:38px;border-radius:99px;
+  background:var(--accent);transition:width .15s;
+}
+.fast-scroll.dragging .fast-scroll-thumb{width:7px;right:2px}
+.fast-scroll-bubble{
+  position:absolute;top:0;right:24px;background:var(--card);color:var(--text);
+  border:1px solid var(--border);border-radius:9px;padding:4px 9px;font-size:11.5px;font-weight:700;
+  white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);display:none;pointer-events:none;
+}
+.fast-scroll.dragging .fast-scroll-bubble{display:block}
+
+/* Canvas Seekbar (Waveform / Squiggly / Slim) */
+.seek-canvas{width:100%;height:38px;display:block;cursor:pointer;touch-action:none}
+.seek-canvas.slim{height:24px}
+
+/* Mini-Player customizable fills */
+.mini-player.mp-theme_fill{
+  background:linear-gradient(125deg, var(--accent), color-mix(in srgb, var(--accent2) 76%, var(--accent)));
+  border-top-color:transparent;color:#fff;
+}
+.mini-player.mp-cover_fill{
+  background:linear-gradient(125deg, rgba(var(--cov-c1),.86), rgba(var(--cov-c2),.72) 55%, rgba(var(--cov-c3),.94));
+  border-top-color:rgba(var(--cov-c1),.45);color:#fff;
+}
+.mini-player.mp-cover_flow{
+  background:
+    radial-gradient(circle at var(--fx1) var(--fy1), rgba(var(--cov-c1),.88), transparent 65%),
+    radial-gradient(circle at var(--fx2) var(--fy2), rgba(var(--cov-c2),.78), transparent 68%),
+    rgb(var(--cov-c3));
+  border-top-color:rgba(var(--cov-c1),.45);color:#fff;
+}
+.mini-player.mp-filled .muted,.mini-player.mp-filled .mini-seek-row{color:rgba(255,255,255,.84)}
+.mini-player.mp-filled .icon-btn{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.22);color:#fff}
+.mini-player.mp-filled .mini-play{background:#fff;color:var(--accent)}
+.mini-player.mp-filled .sleek-range{background:linear-gradient(to right, #fff var(--val,0%), rgba(255,255,255,.28) var(--val,0%))}
+.mini-player.mp-filled .sleek-range::-webkit-slider-thumb{border-color:#fff}
+
+/* Full-screen Player dynamic cover flow */
+.player-bg.pbg-flow{
+  background:
+    radial-gradient(circle at var(--fx1) var(--fy1), rgba(var(--cov-c1),.56), transparent 62%),
+    radial-gradient(circle at var(--fx2) var(--fy2), rgba(var(--cov-c2),.46), transparent 66%),
+    radial-gradient(circle at 50% 50%, rgba(var(--cov-c3),.82), #08080e 78%);
+}
+.player-bg.pbg-static{
+  background:radial-gradient(circle at 50% 35%, rgba(var(--cov-c1),.48), rgba(var(--cov-c2),.18) 48%, #09090e 80%);
+}
+.player-bg.pbg-theme{background:transparent}
+.player-bg.pbg-dark{background:#08080c}
+.player-overlay.pbg-theme-mode{background:color-mix(in srgb, var(--bg) 72%, transparent)}
+
+/* Customization Studio Sub-Overlay */
+.studio-overlay{
+  position:fixed;inset:0;background:var(--bg);z-index:48;display:flex;flex-direction:column;
+  transform:translateX(100%);transition:transform .26s cubic-bezier(.22,1,.36,1);
+}
+.studio-overlay.open{transform:translateX(0)}
+.studio-preview-box{
+  position:relative;border-radius:16px;border:1px solid var(--border);overflow:hidden;
+  padding:14px;display:flex;flex-direction:column;gap:10px;background:var(--bg);
+}
+.studio-preview-cv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.studio-preview-inner{position:relative;z-index:1;display:flex;flex-direction:column;gap:9px}
+.style-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:8px}
+.style-card{
+  padding:10px 11px;border-radius:12px;background:var(--input);border:1.5px solid var(--border);
+  display:flex;flex-direction:column;gap:6px;text-align:left;transition:border-color .15s,transform .12s;
+}
+.style-card:hover{transform:translateY(-1px)}
+.style-card.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,var(--input))}
+.style-swatch{height:24px;border-radius:7px;width:100%;border:1px solid rgba(255,255,255,.12)}
+.studio-hero-btn{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;
+  border-radius:13px;border:1px solid color-mix(in srgb,var(--accent) 45%,var(--border));
+  background:linear-gradient(125deg, color-mix(in srgb,var(--accent) 18%,var(--card)), color-mix(in srgb,var(--accent2) 14%,var(--card)));
+  color:var(--text);text-align:left;transition:transform .12s,border-color .15s;
+}
+.studio-hero-btn:hover{transform:translateY(-1px);border-color:var(--accent)}
 .track-card.dragging{opacity:.45;border-style:dashed;border-color:var(--accent)}
 .track-card.drag-over{border-top:2px solid var(--accent)}
 .track-card.compact{padding:5px 9px;gap:9px;border-radius:10px}
@@ -459,6 +600,7 @@ select.inp{cursor:pointer}
 </style>
 </head>
 <body>
+<canvas id="themeBgCanvas" class="theme-bg-canvas hidden"></canvas>
 <div id="app">
   <!-- Compact Top Navigation Bar -->
   <header class="topbar">
@@ -641,6 +783,11 @@ select.inp{cursor:pointer}
         <!-- Items container -->
         <div id="libItemsWrap"></div>
       </div>
+      <div class="fast-scroll hidden" id="libFastScroll">
+        <div class="fast-scroll-track"></div>
+        <div class="fast-scroll-thumb" id="libFastThumb"></div>
+        <div class="fast-scroll-bubble" id="libFastBubble"></div>
+      </div>
     </section>
   </main>
 
@@ -666,13 +813,14 @@ select.inp{cursor:pointer}
     </div>
     <div class="mini-seek-row">
       <span id="miniCur">0:00</span>
-      <input type="range" class="sleek-range slim" id="miniSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+      <input type="range" class="sleek-range slim grow" id="miniSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+      <canvas id="miniSeekCv" class="seek-canvas slim grow hidden"></canvas>
       <span id="miniDur">0:00</span>
     </div>
   </div>
 </div>
 
-<!-- SETTINGS FULL-PAGE OVERLAY (EXACT ANDROID CARD DESIGN) -->
+<!-- SETTINGS FULL-PAGE OVERLAY -->
 <div class="settings-overlay" id="settingsOverlay">
   <div class="settings-hdr">
     <button class="icon-btn" onclick="openSettings(false)"><span data-ic="arrow_back" data-sz="19"></span></button>
@@ -680,6 +828,17 @@ select.inp{cursor:pointer}
   </div>
   <div class="settings-body">
     <div class="container" id="settingsContent"></div>
+  </div>
+</div>
+
+<!-- CUSTOMIZATION STUDIO SUB-OVERLAY -->
+<div class="studio-overlay" id="studioOverlay">
+  <div class="settings-hdr">
+    <button class="icon-btn" onclick="openStudio(false)"><span data-ic="arrow_back" data-sz="19"></span></button>
+    <h2 id="studioHdrTitle">Оформлення та стиль</h2>
+  </div>
+  <div class="settings-body">
+    <div class="container" id="studioContent"></div>
   </div>
 </div>
 
@@ -725,6 +884,7 @@ select.inp{cursor:pointer}
   <div class="player-hud-bottom">
     <div style="display:flex;flex-direction:column;gap:5px">
       <input type="range" class="sleek-range" id="pSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+      <canvas id="pSeekCv" class="seek-canvas hidden"></canvas>
       <div class="row-between" style="font-size:12px;color:#d0d0de">
         <span id="pCur">0:00</span>
         <span id="pDur">0:00</span>
@@ -764,6 +924,7 @@ select.inp{cursor:pointer}
 <div class="toast-wrap" id="toastWrap"></div>
 
 <script src="/icons.js"></script>
+<script src="/fx.js"></script>
 <script>
 let S = null;
 let STR = {};
@@ -856,6 +1017,11 @@ function toast(msg, kind="info"){
   setTimeout(()=>{ el.style.opacity="0"; setTimeout(()=>el.remove(), 220); }, 3200);
 }
 
+let libScrollbarCtl = null;
+let curWaveform = [];
+let studioOpen = false;
+let liveSeekFrac = 0;
+
 function applyTheme(pal){
   const r = document.documentElement.style;
   r.setProperty("--bg", pal.bg);
@@ -866,6 +1032,7 @@ function applyTheme(pal){
   r.setProperty("--text", pal.text);
   r.setProperty("--muted", pal.muted);
   r.setProperty("--accent", pal.accent);
+  r.setProperty("--accent2", pal.accent2 || pal.accent);
   r.setProperty("--accent-h", pal.accent_hover);
   r.setProperty("--kofi", pal.kofi);
   r.setProperty("--ok", pal.ok);
@@ -874,6 +1041,87 @@ function applyTheme(pal){
   r.setProperty("--input", pal.mode==="light" ? "#eef0f5" : (pal.id==="amoled" ? "#0a0a0e" : "#16161c"));
   r.setProperty("--nav", pal.mode==="light" ? "#ffffff" : (pal.id==="amoled" ? "#050507" : "#111116"));
   r.setProperty("--track", pal.mode==="light" ? "rgba(0,0,0,.16)" : "rgba(255,255,255,.20)");
+  document.body.classList.toggle("theme-animated", !!pal.animated);
+  if(window.SaveNookFX){
+    SaveNookFX.setThemeConfig(pal, !!(S && S.settings && S.settings.reduced_motion));
+  }
+}
+
+function applyCustomizationClasses(){
+  if(!S || !S.settings) return;
+  const s = S.settings;
+  const at = s.active_track_style || "border";
+  document.body.classList.remove("at-border","at-theme_fill","at-cover_fill","at-cover_flow");
+  document.body.classList.add("at-" + at);
+
+  const mp = document.getElementById("miniPlayer");
+  if(mp){
+    const mps = s.mini_player_style || "default";
+    mp.classList.remove("mp-default","mp-theme_fill","mp-cover_fill","mp-cover_flow","mp-filled");
+    mp.classList.add("mp-" + mps);
+    if(mps !== "default") mp.classList.add("mp-filled");
+  }
+
+  const pbg = s.player_bg_style || "flow";
+  const bgEl = document.getElementById("playerBg");
+  const ovEl = document.getElementById("playerOverlay");
+  if(bgEl && ovEl){
+    const isVid = curItem && curItem.kind === "video";
+    bgEl.classList.remove("pbg-flow","pbg-static","pbg-theme","pbg-dark");
+    ovEl.classList.remove("pbg-theme-mode");
+    if(isVid){
+      bgEl.classList.add("pbg-dark");
+    } else {
+      bgEl.classList.add("pbg-" + pbg);
+      if(pbg === "theme") ovEl.classList.add("pbg-theme-mode");
+    }
+  }
+
+  // Toggle native range vs canvas seekbar independently for Full Player & Mini-Player
+  const pStyle = s.seekbar_style || "sleek";
+  const mStyle = s.mini_seekbar_style || "sleek";
+  document.getElementById("pSeek").classList.toggle("hidden", pStyle !== "sleek");
+  document.getElementById("pSeekCv").classList.toggle("hidden", pStyle === "sleek");
+  document.getElementById("miniSeek").classList.toggle("hidden", mStyle !== "sleek");
+  document.getElementById("miniSeekCv").classList.toggle("hidden", mStyle === "sleek");
+}
+
+function drawActiveSeekbars(squigAmp){
+  if(!window.SaveNookFX || !S) return;
+  const s = S.settings;
+  const acc = S.theme ? S.theme.accent : "#e5383b";
+  const dur = getActiveDuration();
+  const pos = restoredNotStarted ? pendingRestoredPos : (activeMediaEl().currentTime || 0);
+  const frac = isSeeking ? liveSeekFrac : (dur > 0 ? Math.min(1, pos / dur) : 0);
+
+  const pStyle = s.seekbar_style || "sleek";
+  if(pStyle !== "sleek" && fullPlayerOpen){
+    const cv = document.getElementById("pSeekCv");
+    SaveNookFX.drawSeekCanvas(cv, {
+      style: pStyle, frac, accent: acc, bars: curWaveform,
+      inactive: "rgba(255,255,255,0.22)", dragging: cv._dragging, amp: squigAmp,
+    });
+  }
+  const mStyle = s.mini_seekbar_style || "sleek";
+  if(mStyle !== "sleek" && curItem){
+    const cv = document.getElementById("miniSeekCv");
+    const mFilled = (s.mini_player_style || "default") !== "default";
+    SaveNookFX.drawSeekCanvas(cv, {
+      style: mStyle, frac, accent: mFilled ? "#ffffff" : acc, bars: curWaveform, slim: true,
+      inactive: mFilled ? "rgba(255,255,255,0.28)" : (S.theme.mode === "light" ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.22)"),
+      dragging: cv._dragging, amp: squigAmp,
+    });
+  }
+  if(studioOpen){
+    const stCv = document.getElementById("studioSeekCv");
+    if(stCv){
+      SaveNookFX.drawSeekCanvas(stCv, {
+        style: pStyle === "sleek" ? "slim" : pStyle, frac: 0.42, accent: acc,
+        bars: curWaveform.length ? curWaveform : SaveNookFX.placeholderWave("studio", 44),
+        slim: true, inactive: "rgba(255,255,255,0.26)", amp: squigAmp,
+      });
+    }
+  }
 }
 
 async function init(){
@@ -881,6 +1129,7 @@ async function init(){
   S = await api("/api/state");
   STR = S.strings;
   applyTheme(S.theme);
+  applyCustomizationClasses();
   dlMode = S.settings.mode || "video";
   dlFmt = dlMode==="video" ? (S.settings.vformat||"MP4") : (S.settings.aformat||"MP3");
   dlQual = dlMode==="video" ? String(S.settings.vquality||"best") : String(S.settings.aquality||"best");
@@ -905,6 +1154,28 @@ async function init(){
   switchTab(startTab, true);
   await loadLibrary();
 
+  // Bind canvas seekbars & Library fast-scrollbar
+  if(window.SaveNookFX){
+    const onCIn = (f)=>{ liveSeekFrac = f; onSeekInput(Math.round(f*1000)); };
+    const onCOut = (f)=>{ liveSeekFrac = f; onSeekCommit(Math.round(f*1000)); };
+    SaveNookFX.bindCanvasScrub(document.getElementById("pSeekCv"), onCIn, onCOut);
+    SaveNookFX.bindCanvasScrub(document.getElementById("miniSeekCv"), onCIn, onCOut);
+    libScrollbarCtl = SaveNookFX.initLibraryScrollbar(
+      document.getElementById("pageLibrary"),
+      document.getElementById("libFastScroll"),
+      document.getElementById("libFastThumb"),
+      document.getElementById("libFastBubble"),
+      ()=>libItems
+    );
+    SaveNookFX.startLoop(()=>({
+      isPlaying: isActivePlaying(),
+      flowMotion: (S && S.settings && S.settings.flow_motion) || "playing",
+      reducedMotion: !!(S && S.settings && S.settings.reduced_motion),
+      studioOpen,
+      drawSeekbars: drawActiveSeekbars,
+    }));
+  }
+
   // Restore last played song & exact paused position
   if(S.last_audio && S.last_audio.item){
     curItem = S.last_audio.item;
@@ -912,6 +1183,7 @@ async function init(){
     restoredNotStarted = true;
     playerQueue = libItems.filter(x=>x.kind==="audio" && x.exists);
     if(!playerQueue.some(x=>x.id===curItem.id)) playerQueue = [curItem, ...playerQueue];
+    if(window.SaveNookFX) SaveNookFX.loadWaveform(curItem.id, w=>{ curWaveform = w; });
     updatePlayerUI();
     showMiniPlayer(true);
   }
@@ -965,6 +1237,7 @@ function renderStaticText(){
   document.getElementById("optCompat").textContent = t("compat");
   document.getElementById("optSb").textContent = t("sponsorblock");
   document.getElementById("setHdrTitle").textContent = t("settings");
+  document.getElementById("studioHdrTitle").textContent = t("studio_title");
   document.getElementById("libSearchInput").placeholder = t("lib_search");
   document.getElementById("btnSelectAll").textContent = t("select_all");
   document.getElementById("lblLibAdd").textContent = cleanLbl(t("lib_add_menu"));
@@ -996,7 +1269,10 @@ function switchTab(idx, instant=false){
   p0.classList.toggle("active", idx===0);
   p0.classList.toggle("left-out", idx===1);
   p1.classList.toggle("active", idx===1);
+  const fsEl = document.getElementById("libFastScroll");
+  if(fsEl && idx!==1) fsEl.classList.add("hidden");
   if(idx===1 && !instant) loadLibrary();
+  if(idx===1 && libScrollbarCtl) setTimeout(()=>libScrollbarCtl.update(), 40);
 }
 
 /* ---------------- DOWNLOAD TAB ---------------- */
@@ -1303,6 +1579,7 @@ async function loadLibrary(){
 
   renderPlaylistsHeader();
   renderLibItems();
+  if(libScrollbarCtl) setTimeout(()=>libScrollbarCtl.update(), 30);
 }
 
 function renderPlaylistsHeader(){
@@ -1670,6 +1947,9 @@ function playItem(it, openFull=false, overrideQ=null){
     if(openFull) openFullPlayer();
     if(S.settings.auto_lyrics !== false) fetchLyrics(it.id, false);
   }
+  if(window.SaveNookFX){
+    SaveNookFX.loadWaveform(it.id, w=>{ curWaveform = w; });
+  }
 
   m.play().catch(()=>{});
   api("/api/playback/save_pos",{id:it.id, pos:startAt, dur:it.duration||0, kind:it.kind});
@@ -1869,31 +2149,14 @@ function revealCurrentItem(){ if(curItem) api("/api/library/reveal",{id:curItem.
 function openCurrentExternal(){ if(curItem) api("/api/library/open_ext",{id:curItem.id}); }
 
 function extractAmbientGlow(imgUrl){
-  const bg = document.getElementById("playerBg");
   const art = document.getElementById("pArtBox");
-  if(!imgUrl){ bg.style.background = `radial-gradient(circle at 50% 35%, color-mix(in srgb,var(--accent) 42%,transparent), #09090d 72%)`; return; }
-  const img = new Image(); img.crossOrigin = "anonymous";
-  img.onload = ()=>{
-    try{
-      const c = document.createElement("canvas"); c.width=24; c.height=24;
-      const ctx = c.getContext("2d"); ctx.drawImage(img,0,0,24,24);
-      const d = ctx.getImageData(0,0,24,24).data;
-      let best=[229,56,59], bestScore=-1;
-      for(let i=0;i<d.length;i+=4){
-        const r=d[i],g=d[i+1],b=d[i+2];
-        const mx=Math.max(r,g,b)/255, mn=Math.min(r,g,b)/255;
-        const sat = mx>0 ? (mx-mn)/mx : 0;
-        if(mx>0.22 && mx<0.93 && sat>0.22){
-          const sc = sat*1.5 + (1-Math.abs(mx-0.58));
-          if(sc>bestScore){ bestScore=sc; best=[r,g,b]; }
-        }
-      }
-      const rgb = `${best[0]},${best[1]},${best[2]}`;
-      bg.style.background = `radial-gradient(circle at 50% 35%, rgba(${rgb},.48), rgba(${rgb},.16) 45%, #0a0a0f 78%)`;
-      art.style.boxShadow = `0 24px 64px rgba(${rgb},.45)`;
-    }catch(_){}
-  };
-  img.src = imgUrl;
+  const acc = S && S.theme ? S.theme.accent : "#e5383b";
+  const acc2 = S && S.theme ? (S.theme.accent2 || acc) : "#8b5cf6";
+  if(window.SaveNookFX){
+    SaveNookFX.extractCoverPalette(imgUrl, acc, acc2, pal=>{
+      if(art) art.style.boxShadow = `0 24px 64px rgba(${pal.c1},.46)`;
+    });
+  }
 }
 
 function updatePlayerUI(){
@@ -1928,7 +2191,7 @@ function updatePlayerUI(){
   document.getElementById("pSleepBtn").classList.toggle("active", sleepTimerEnd>0 || sleepEndTrack);
 
   if(!isVid) extractAmbientGlow(thumbUrl);
-  else document.getElementById("playerBg").style.background = "#000";
+  applyCustomizationClasses();
   updateSeekUI();
   if(activeDrawer==="queue") renderDrawer();
 }
@@ -2141,15 +2404,198 @@ function openSleepMenu(e){
   ]);
 }
 
-/* ---------------- SETTINGS SCREEN (ANDROID PHOTO 4 CARD DESIGN) ---------------- */
+/* ---------------- SETTINGS & CUSTOMIZATION STUDIO ---------------- */
 async function openSettings(show){
   const ov = document.getElementById("settingsOverlay");
   ov.classList.toggle("open", !!show);
+  if(!show) openStudio(false);
   if(show){
     S = await api("/api/state");
     STR = S.strings;
+    applyTheme(S.theme);
+    applyCustomizationClasses();
     renderSettings();
   }
+}
+
+function openStudio(show){
+  studioOpen = !!show;
+  const ov = document.getElementById("studioOverlay");
+  if(ov) ov.classList.toggle("open", studioOpen);
+  if(studioOpen) renderStudio();
+}
+
+function toggleStudioPreviewPlay(){
+  if(window.SaveNookFX) SaveNookFX.toggleStudioPlaying();
+  const btn = document.getElementById("studioPrevPlayBtn");
+  if(btn) btn.innerHTML = ic(SaveNookFX.getStudioPlaying() ? "pause" : "play", 15);
+}
+
+function renderStudio(){
+  const s = S.settings;
+  const staticThemes = S.themes.filter(x=>!x.animated);
+  const animThemes = S.themes.filter(x=>x.animated);
+  const atStyle = s.active_track_style || "border";
+  const mpStyle = s.mini_player_style || "default";
+  const pbgStyle = s.player_bg_style || "flow";
+  const fm = s.flow_motion || "playing";
+  const skStyle = s.seekbar_style || "sleek";
+  const mskStyle = s.mini_seekbar_style || "sleek";
+  const prevPlay = window.SaveNookFX ? SaveNookFX.getStudioPlaying() : true;
+  const mpFilled = mpStyle !== "default";
+  const curTitle = (curItem && curItem.title) || "SaveNook Ambient Track";
+  const curArtist = (curItem && curItem.channel) || "SaveNook Studio · MP3";
+  const curThumb = (curItem && curItem.has_thumb) ? `/thumb/${curItem.id}?v=${thumbNonce}` : "";
+
+  const swatchFor = (mode) => {
+    if(mode==="border" || mode==="default") return `background:var(--card);border:1.5px solid var(--accent)`;
+    if(mode==="theme_fill") return `background:linear-gradient(125deg,var(--accent),var(--accent2))`;
+    if(mode==="cover_fill") return `background:linear-gradient(125deg,rgba(var(--cov-c1),.88),rgba(var(--cov-c2),.72),rgb(var(--cov-c3)))`;
+    return `background:radial-gradient(circle at var(--fx1) var(--fy1),rgba(var(--cov-c1),.92),transparent 65%),radial-gradient(circle at var(--fx2) var(--fy2),rgba(var(--cov-c2),.82),transparent 65%),rgb(var(--cov-c3))`;
+  };
+
+  document.getElementById("studioContent").innerHTML = `
+    <!-- Pinned Live Interactive Preview -->
+    <div class="studio-preview-box">
+      ${S.theme.animated ? `<canvas id="studioThemeCv" class="studio-preview-cv"></canvas>` : ""}
+      <div class="studio-preview-inner">
+        <div class="row-between">
+          <span class="card-title">${esc(t("studio_preview"))}</span>
+          <button class="chip" style="height:28px;padding:0 10px;font-size:11.5px" onclick="toggleStudioPreviewPlay()">
+            <span id="studioPrevPlayBtn">${ic(prevPlay?"pause":"play",14)}</span>
+            <span>${esc(t(fm==="playing"?"flow_playing":(fm==="always"?"flow_always":"flow_off")))}</span>
+          </button>
+        </div>
+
+        <!-- Mini active track preview -->
+        <div class="track-card compact playing" style="pointer-events:none">
+          <div class="track-thumb square" style="width:38px;height:38px">
+            ${curThumb ? `<img src="${curThumb}">` : ic("music",18)}
+          </div>
+          <div class="track-info">
+            <div class="track-title">${esc(curTitle)}</div>
+            <div class="track-sub">${esc(curArtist)}</div>
+          </div>
+          <div class="play-sq" style="width:30px;height:30px">${ic(prevPlay?"pause":"play",15)}</div>
+        </div>
+
+        <!-- Mini-player + seekbar preview -->
+        <div class="mini-player visible mp-${mpStyle} ${mpFilled?"mp-filled":""}" style="border-radius:12px;border:1px solid var(--border);padding:8px 11px">
+          <div class="mini-top" style="gap:9px">
+            <div class="mini-art" style="width:32px;height:32px">${curThumb ? `<img src="${curThumb}">` : ic("music",16)}</div>
+            <div class="grow" style="min-width:0">
+              <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(curTitle)}</div>
+              <div class="muted" style="font-size:10.5px">${esc(t("seek_"+skStyle))}</div>
+            </div>
+            <div class="mini-play" style="width:28px;height:28px">${ic(prevPlay?"pause":"play",14)}</div>
+          </div>
+          ${skStyle==="sleek"
+            ? `<input type="range" class="sleek-range slim" min="0" max="100" value="42" style="--val:42%;pointer-events:none">`
+            : `<canvas id="studioSeekCv" class="seek-canvas slim" style="pointer-events:none"></canvas>`}
+        </div>
+      </div>
+    </div>
+
+    <!-- 1. Animated Themes -->
+    <div class="card">
+      <div class="card-title">${esc(t("themes_animated"))} ✨</div>
+      <div class="row">
+        ${animThemes.map(th=>`
+          <button class="theme-chip" style="background:linear-gradient(125deg,${th.bg},${th.card2});color:${th.text};border-color:${s.theme===th.id?th.accent:th.border}" onclick="setSetting({theme:'${th.id}'})">
+            <span class="dot" style="background:linear-gradient(135deg,${th.accent},${th.accent2||th.accent})"></span>
+            <span>${esc(t("theme_"+th.id))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 2. Static Themes -->
+    <div class="card">
+      <div class="card-title">${esc(t("themes_basic"))}</div>
+      <div class="row">
+        ${staticThemes.map(th=>`
+          <button class="theme-chip" style="background:${th.card};color:${th.text};border-color:${s.theme===th.id?th.accent:th.border}" onclick="setSetting({theme:'${th.id}'})">
+            <span class="dot" style="background:${th.accent}"></span>
+            <span>${esc(t("theme_"+th.id))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 3. Active Track Style in Library -->
+    <div class="card">
+      <div class="card-title">${esc(t("active_track_label"))}</div>
+      <div class="style-grid">
+        ${[["border","style_border"],["theme_fill","style_theme_fill"],["cover_fill","style_cover_fill"],["cover_flow","style_cover_flow"]].map(([k,tk])=>`
+          <button class="style-card ${atStyle===k?"active":""}" onclick="setSetting({active_track_style:'${k}'})">
+            <div class="style-swatch" style="${swatchFor(k)}"></div>
+            <span style="font-size:12px;font-weight:600">${esc(t(tk))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 4. Mini-Player Style -->
+    <div class="card">
+      <div class="card-title">${esc(t("mini_style_label"))}</div>
+      <div class="style-grid">
+        ${[["default","style_default"],["theme_fill","style_theme_fill"],["cover_fill","style_cover_fill"],["cover_flow","style_cover_flow"]].map(([k,tk])=>`
+          <button class="style-card ${mpStyle===k?"active":""}" onclick="setSetting({mini_player_style:'${k}'})">
+            <div class="style-swatch" style="${swatchFor(k)}"></div>
+            <span style="font-size:12px;font-weight:600">${esc(t(tk))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 5. Full-Screen Player Background & Cover Flow Motion -->
+    <div class="card">
+      <div class="card-title">${esc(t("player_bg_label"))}</div>
+      <div class="row">
+        ${[["flow","pbg_flow"],["static","pbg_static"],["theme","pbg_theme"],["dark","pbg_dark"]].map(([k,tk])=>`
+          <button class="chip ${pbgStyle===k?"active":""}" onclick="setSetting({player_bg_style:'${k}'})">${esc(t(tk))}</button>
+        `).join("")}
+      </div>
+
+      <div class="muted" style="font-size:12px;margin-top:4px">${esc(t("flow_motion_label"))}</div>
+      <div class="row">
+        ${[["playing","flow_playing"],["always","flow_always"],["off","flow_off"]].map(([k,tk])=>`
+          <button class="chip ${fm===k?"active":""}" onclick="setSetting({flow_motion:'${k}'})">${esc(t(tk))}</button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 6. Seekbar Styles (Full Player & Mini-Player independently!) -->
+    <div class="card">
+      <div class="card-title">${esc(t("seekbar_label"))}</div>
+      <div class="row">
+        ${[["sleek","seek_sleek"],["waveform","seek_waveform"],["squiggly","seek_squiggly"],["slim","seek_slim"]].map(([k,tk])=>`
+          <button class="chip ${skStyle===k?"active":""}" onclick="setSetting({seekbar_style:'${k}'})">${esc(t(tk))}</button>
+        `).join("")}
+      </div>
+
+      <div class="muted" style="font-size:12px;margin-top:4px">${esc(t("mini_seekbar_label"))}</div>
+      <div class="row">
+        ${[["sleek","seek_sleek"],["waveform","seek_waveform"],["squiggly","seek_squiggly"],["slim","seek_slim"]].map(([k,tk])=>`
+          <button class="chip ${mskStyle===k?"active":""}" onclick="setSetting({mini_seekbar_style:'${k}'})">${esc(t(tk))}</button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 7. App Icon & Battery Saver -->
+    <div class="card">
+      <div class="card-title">${esc(t("icon_label"))}</div>
+      <div class="icon-grid">
+        ${S.icons.map(icName=>`
+          <button class="icon-opt ${(s.icon||"classic")===icName?"active":""}" onclick="setSetting({icon:'${icName}'})">
+            <img src="/appicon/${icName}.png">
+            <span>${esc(t("icon_"+icName))}</span>
+          </button>
+        `).join("")}
+      </div>
+      ${swRow(t("reduced_motion_opt"), !!s.reduced_motion, "setSetting({reduced_motion:!S.settings.reduced_motion})")}
+    </div>
+  `;
 }
 
 function swRow(label, on, onclickJs){
@@ -2160,28 +2606,20 @@ function renderSettings(){
   const s = S.settings;
   const st = S.storage, stats = S.stats, eng = S.engine;
   document.getElementById("settingsContent").innerHTML = `
-    <!-- 1. Appearance -->
+    <!-- 1. Appearance & Studio Entry -->
     <div class="card">
       <div class="card-title">${esc(t("set_appearance"))}</div>
-      <div class="muted" style="font-size:12px">${esc(t("theme_label"))}</div>
-      <div class="row">
-        ${S.themes.map(th=>`
-          <button class="theme-chip" style="background:${th.card};color:${th.text};border-color:${s.theme===th.id?th.accent:th.border}" onclick="setSetting({theme:'${th.id}'})">
-            <span class="dot" style="background:${th.accent}"></span>
-            <span>${esc(t("theme_"+th.id))}</span>
-          </button>
-        `).join("")}
-      </div>
-
-      <div class="muted" style="font-size:12px;margin-top:4px">${esc(t("icon_label"))}</div>
-      <div class="icon-grid">
-        ${S.icons.map(ic=>`
-          <button class="icon-opt ${(s.icon||"classic")===ic?"active":""}" onclick="setSetting({icon:'${ic}'})">
-            <img src="/appicon/${ic}.png">
-            <span>${esc(t("icon_"+ic))}</span>
-          </button>
-        `).join("")}
-      </div>
+      <button class="studio-hero-btn" onclick="openStudio(true)">
+        <div style="display:flex;flex-direction:column;gap:3px;min-width:0">
+          <strong style="font-size:14.5px">${esc(t("studio_open"))} ✨</strong>
+          <span class="muted" style="font-size:12px">${esc(t("studio_sub"))}</span>
+          <div class="row" style="margin-top:4px;gap:6px">
+            <span class="chip" style="height:24px;padding:0 8px;font-size:11px;pointer-events:none">${esc(t("theme_"+(s.theme||"dark")))}</span>
+            <span class="chip" style="height:24px;padding:0 8px;font-size:11px;pointer-events:none">${esc(t("seek_"+(s.seekbar_style||"sleek")))}</span>
+          </div>
+        </div>
+        <span style="color:var(--accent);flex-shrink:0">${ic("expand",20)}</span>
+      </button>
 
       <div class="row-between" style="margin-top:4px">
         <span>${esc(t("language_label"))}</span>
@@ -2316,10 +2754,13 @@ async function setSetting(patch){
   S = await api("/api/settings", patch);
   STR = S.strings;
   applyTheme(S.theme);
+  applyCustomizationClasses();
   renderStaticText();
   renderDownloadOptions();
   renderSettings();
+  if(studioOpen) renderStudio();
   renderLibItems();
+  updatePlayerUI();
 }
 async function toggleWifiServer(){
   S.wifi = await api("/api/wifi/toggle",{});
@@ -2494,6 +2935,7 @@ document.addEventListener("keydown", e=>{
     if(document.getElementById("modalBackdrop").classList.contains("open")) closeModal();
     else if(activeDrawer) closeDrawer();
     else if(fullPlayerOpen) closeFullPlayer();
+    else if(studioOpen) openStudio(false);
     else if(document.getElementById("settingsOverlay").classList.contains("open")) openSettings(false);
   }
 });

@@ -7,7 +7,6 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
-import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -127,11 +126,8 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -144,74 +140,6 @@ internal fun Context.findActivity(): Activity? {
         ctx = ctx.baseContext
     }
     return null
-}
-
-/** Fast, cached vibrant dominant color extractor for Ambient Glow audio background. */
-private object ArtworkGlowCache {
-    private val cache = ConcurrentHashMap<String, Color>()
-
-    suspend fun extract(thumbPath: String?, fallback: Color): Color {
-        if (thumbPath.isNullOrBlank()) return fallback
-        cache[thumbPath]?.let { return it }
-        return withContext(Dispatchers.Default) {
-            val res = runCatching {
-                val f = File(thumbPath)
-                if (!f.exists()) return@runCatching fallback
-                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
-                val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@runCatching fallback
-                val w = bmp.width
-                val h = bmp.height
-                if (w <= 0 || h <= 0) {
-                    bmp.recycle()
-                    return@runCatching fallback
-                }
-                var bestColor = fallback
-                var bestScore = -1f
-                var rSum = 0L
-                var gSum = 0L
-                var bSum = 0L
-                var count = 0
-                val hsv = FloatArray(3)
-                val stepX = maxOf(1, w / 16)
-                val stepY = maxOf(1, h / 16)
-                var y = 0
-                while (y < h) {
-                    var x = 0
-                    while (x < w) {
-                        val px = bmp.getPixel(x, y)
-                        val r = (px shr 16) and 0xFF
-                        val g = (px shr 8) and 0xFF
-                        val b = px and 0xFF
-                        rSum += r; gSum += g; bSum += b; count++
-                        android.graphics.Color.RGBToHSV(r, g, b, hsv)
-                        val sat = hsv[1]
-                        val v = hsv[2]
-                        // Prefer rich vibrant tones, skip near-black / near-white
-                        if (v in 0.22f..0.92f && sat >= 0.22f) {
-                            val score = sat * 1.4f + (1f - abs(v - 0.58f))
-                            if (score > bestScore) {
-                                bestScore = score
-                                bestColor = Color(r, g, b)
-                            }
-                        }
-                        x += stepX
-                    }
-                    y += stepY
-                }
-                bmp.recycle()
-                if (bestScore > 0f) {
-                    bestColor
-                } else if (count > 0) {
-                    Color((rSum / count).toInt(), (gSum / count).toInt(), (bSum / count).toInt())
-                } else {
-                    fallback
-                }
-            }.getOrDefault(fallback)
-            if (cache.size > 64) cache.clear()
-            cache[thumbPath] = res
-            res
-        }
-    }
 }
 
 /** Custom sleek rounded seek bar with glowing circular thumb and smooth drag expansion. */
@@ -448,15 +376,24 @@ fun PlayerScreen(
     val curOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(480f) }
 
-    // Dynamic ambient glow color extracted from artwork (#1)
-    var targetGlow by remember { mutableStateOf(accent) }
-    LaunchedEffect(item.id, item.thumbPath, accent) {
-        targetGlow = if (isAudio) ArtworkGlowCache.extract(item.thumbPath, accent) else accent
+    // Multi-color Artwork Palette + pause-aware living cover flow
+    var targetArtwork by remember { mutableStateOf(ArtworkPaletteCache.fallback(accent, palette.accentSecondary)) }
+    LaunchedEffect(item.id, item.thumbPath, accent, palette.accentSecondary) {
+        targetArtwork = if (isAudio) {
+            ArtworkPaletteCache.extract(item.thumbPath, accent, palette.accentSecondary)
+        } else {
+            ArtworkPaletteCache.fallback(accent, palette.accentSecondary)
+        }
     }
-    val glowColor by animateColorAsState(
-        targetValue = targetGlow,
-        animationSpec = tween(550),
-        label = "ambientGlow",
+    val glowPrimary by animateColorAsState(targetValue = targetArtwork.primary, animationSpec = tween(550), label = "artP")
+    val glowSecondary by animateColorAsState(targetValue = targetArtwork.secondary, animationSpec = tween(550), label = "artS")
+    val glowDeep by animateColorAsState(targetValue = targetArtwork.deep, animationSpec = tween(550), label = "artD")
+    val animArtwork = remember(glowPrimary, glowSecondary, glowDeep) {
+        ArtworkColors(glowPrimary, glowSecondary, glowDeep)
+    }
+    val flowPhase = rememberFlowPhase(
+        shouldAnimate = isAudio && state.playerBgStyle == "flow" && shouldRunFlow(state.flowMotion, state.isPlaying, state.reducedMotion),
+        speedRadPerSec = 0.55f,
     )
 
     // Gesture HUD state
@@ -736,37 +673,70 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            // Dynamic Ambient Glow Background + center tap play/pause (drags handled by static outer container)
+            // Customizable Full-Screen Audio Background (flow | static | theme | dark) + center tap play/pause
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                glowColor.copy(alpha = 0.52f),
-                                glowColor.copy(alpha = 0.22f),
-                                Color(0xFF0E0E13),
-                                Color(0xFF09090D),
-                            )
-                        )
-                    )
                     .pointerInput(item.id) {
                         detectTapGestures(
                             onTap = { curOnTogglePlayPause() },
                         )
                     }
             ) {
-                // Soft radial halo centered behind artwork
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(glowColor.copy(alpha = 0.34f), Color.Transparent),
-                            center = Offset(size.width / 2f, size.height * 0.36f),
-                            radius = size.minDimension * 0.72f,
-                        ),
-                        center = Offset(size.width / 2f, size.height * 0.36f),
-                        radius = size.minDimension * 0.72f,
-                    )
+                when (state.playerBgStyle) {
+                    "dark" -> {
+                        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0E)))
+                    }
+                    "theme" -> {
+                        Box(modifier = Modifier.fillMaxSize().background(palette.bg))
+                        if (palette.isAnimated) {
+                            AnimatedThemeBackdrop(
+                                palette = palette,
+                                reducedMotion = state.reducedMotion,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        if (palette.isLight) {
+                            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.54f)))
+                        }
+                    }
+                    "static" -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            glowPrimary.copy(alpha = 0.56f),
+                                            glowSecondary.copy(alpha = 0.24f),
+                                            Color(0xFF0E0E13),
+                                            Color(0xFF09090D),
+                                        )
+                                    )
+                                )
+                        )
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(glowPrimary.copy(alpha = 0.36f), Color.Transparent),
+                                    center = Offset(size.width / 2f, size.height * 0.36f),
+                                    radius = size.minDimension * 0.72f,
+                                ),
+                                center = Offset(size.width / 2f, size.height * 0.36f),
+                                radius = size.minDimension * 0.72f,
+                            )
+                        }
+                    }
+                    else -> {
+                        // "flow" (default): living artwork mesh that flows on play & freezes in place on pause!
+                        FlowingCoverBackground(
+                            colors = animArtwork,
+                            phase = flowPhase,
+                            intensity = 0.62f,
+                            baseColor = Color(0xFF0A0A10),
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
 
                 Column(
@@ -786,7 +756,7 @@ fun PlayerScreen(
                     Box(
                         modifier = Modifier
                             .size(236.dp)
-                            .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowColor, spotColor = glowColor)
+                            .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowPrimary, spotColor = glowPrimary)
                             .clip(RoundedCornerShape(24.dp))
                             .background(Color(0xFF23232B)),
                         contentAlignment = Alignment.Center,
@@ -979,9 +949,13 @@ fun PlayerScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                 ) {
-                    SleekSeekBar(
+                    CustomSeekBar(
+                        style = state.seekbarStyle,
                         fraction = currentFraction,
                         accent = accent,
+                        waveform = state.currentWaveform,
+                        isPlaying = state.isPlaying,
+                        reducedMotion = state.reducedMotion,
                         trackHeight = 7.dp,
                         thumbRadius = 8.5.dp,
                         modifier = Modifier.fillMaxWidth(),
