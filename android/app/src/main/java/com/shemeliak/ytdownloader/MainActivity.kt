@@ -736,6 +736,8 @@ class MainActivity : ComponentActivity() {
                             onSetEqBand = vm::setEqBand,
                             onSetBassBoost = vm::setBassBoost,
                             onSelectAudioTrack = vm::selectAudioTrack,
+                            onToggleFavorite = { vm.toggleFavorite(activeItem) },
+                            onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, activeItem.id) },
                         )
                     }
 
@@ -2212,90 +2214,124 @@ private fun LibraryTab(
             )
         }
 
-        // Pixel-perfect uniform primary row: every chip & icon button is exact 34dp tall with exact 6dp gaps!
+        // Pixel-perfect 1-row Library filter bar (v3.5.0 #11): ALL buttons fit cleanly in 1 row with ZERO clipping!
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
-                        val sel = state.libFilter == key
-                        if (key == "favorites") {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (sel) palette.accent else palette.inputBg,
-                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
-                                onClick = { vm.setLibFilter(key) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Favorite,
-                                        contentDescription = I18n.tr(state.lang, trKey),
-                                        tint = if (sel) Color.White else palette.accent,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val playlistsLabel = I18n.tr(state.lang, "lib_playlists")
+                val iconOnlyPlaylists = playlistsLabel.length > 10 ||
+                    maxWidth < 312.dp ||
+                    (state.appUpdateTag != null && maxWidth < 358.dp)
+                val chipH = 32.dp
+                val chipPadH = if (maxWidth < 350.dp) 7.dp else 9.5.dp
+                val chipFont = if (maxWidth < 350.dp) 11.5.sp else 12.sp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    ) {
+                        listOf("all" to "lib_all", "video" to "lib_video", "audio" to "lib_audio", "favorites" to "lib_favorites", "playlists" to "lib_playlists").forEach { (key, trKey) ->
+                            val sel = state.libFilter == key
+                            if (key == "favorites") {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (sel) palette.accent else palette.inputBg,
+                                    border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                    onClick = { vm.setLibFilter(key) },
+                                    modifier = Modifier.size(chipH),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Favorite,
+                                            contentDescription = I18n.tr(state.lang, trKey),
+                                            tint = if (sel) Color.White else palette.accent,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
                                 }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (sel) palette.accent else palette.inputBg,
-                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
-                                onClick = { vm.setLibFilter(key) },
-                                modifier = Modifier.height(34.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    Text(
-                                        text = I18n.tr(state.lang, trKey),
-                                        color = if (sel) Color.White else palette.textPrimary,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
+                            } else if (key == "playlists" && iconOnlyPlaylists) {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (sel) palette.accent else palette.inputBg,
+                                    border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                    onClick = { vm.setLibFilter(key) },
+                                    modifier = Modifier.size(chipH),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                            contentDescription = playlistsLabel,
+                                            tint = if (sel) Color.White else palette.textPrimary,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (sel) palette.accent else palette.inputBg,
+                                    border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                    onClick = { vm.setLibFilter(key) },
+                                    modifier = Modifier.height(chipH),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = chipPadH)) {
+                                        Text(
+                                            text = I18n.tr(state.lang, trKey),
+                                            color = if (sel) Color.White else palette.textPrimary,
+                                            fontSize = chipFont,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
-                    border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
-                    onClick = {
-                        if (searchOpen && state.libQuery.isNotEmpty()) vm.setLibQuery("")
-                        searchOpen = !searchOpen
-                    },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = if (searchOpen || state.libQuery.isNotEmpty()) Color.White else palette.textPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                if (state.appUpdateTag != null) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = palette.accent,
-                        onClick = onOpenUpdate,
-                        modifier = Modifier.size(34.dp),
+                        shape = RoundedCornerShape(9.dp),
+                        color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
+                        border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
+                        onClick = {
+                            if (searchOpen && state.libQuery.isNotEmpty()) vm.setLibQuery("")
+                            searchOpen = !searchOpen
+                        },
+                        modifier = Modifier.size(chipH),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = if (searchOpen || state.libQuery.isNotEmpty()) Color.White else palette.textPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
                         }
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = palette.card,
-                    border = BorderStroke(1.dp, palette.cardBorder),
-                    onClick = onOpenSettings,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                    if (state.appUpdateTag != null) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = palette.accent,
+                            onClick = onOpenUpdate,
+                            modifier = Modifier.size(chipH),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color.White, modifier = Modifier.size(17.dp))
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = palette.card,
+                        border = BorderStroke(1.dp, palette.cardBorder),
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(chipH),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Settings, contentDescription = I18n.tr(state.lang, "settings"), tint = palette.textPrimary, modifier = Modifier.size(17.dp))
+                        }
                     }
                 }
             }
@@ -2648,7 +2684,7 @@ private fun LibraryTab(
                     columns = GridCells.Fixed(2),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(end = if (state.libraryItems.size > 6) 10.dp else 0.dp, bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(state.libraryItems, key = { it.id }) { item ->
@@ -2702,7 +2738,7 @@ private fun LibraryTab(
                 LazyColumn(
                     state = listState,
                     verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 8.dp),
-                    contentPadding = PaddingValues(bottom = 12.dp),
+                    contentPadding = PaddingValues(end = if (state.libraryItems.size > 6) 10.dp else 0.dp, bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(state.libraryItems, key = { it.id }) { item ->

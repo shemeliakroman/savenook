@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.4.0"
+APP_VERSION = "3.5.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -228,6 +228,7 @@ DEFAULTS = {
     "active_track_style": "border",
     "mini_player_style": "default",
     "player_bg_style": "flow",
+    "player_layout": "classic",
     "flow_motion": "playing",
     "seekbar_style": "sleek",
     "mini_seekbar_style": "sleek",

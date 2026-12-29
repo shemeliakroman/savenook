@@ -374,6 +374,10 @@ for raw_line in sys.stdin:
         runCatching { oldProc?.destroyForcibly() }
     }
 
+    fun stop() {
+        destroyProcessOnly()
+    }
+
     fun restart(app: Application) {
         destroyProcessOnly()
         Thread({

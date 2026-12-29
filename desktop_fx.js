@@ -1,22 +1,39 @@
-// SaveNook Desktop v3.4.0 Visual Effects Engine:
+// SaveNook Desktop v3.5.0 Visual Effects Engine:
 // 1. Live GPU Canvas Animated Themes (Starfall, Aurora, Synthwave, Embers, Deep Ocean)
-// 2. Multi-color Artwork Palette Extractor + Pause-Aware Live Cover Flow
+// 2. Multi-color Artwork Palette Extractor (zero red flash!) + Pause-Aware Live Cover Flow
 // 3. 4 Customizable Seekbar Styles (Sleek, SoundCloud Waveform, Squiggly, Slim)
 // 4. Interactive Draggable Fast-Scrollbar for Library
+// 5. Idle-aware 60 FPS loop (0 DOM writes when paused on static themes) + 64-entry LRU caches
 window.SaveNookFX = (() => {
+  const MAX_CACHE = 64;
   const paletteCache = new Map();
   const waveCache = new Map();
-  let curCover = { c1: "229,56,59", c2: "139,92,246", c3: "16,16,26" };
+  const NEUTRAL_DARK = { c1: "10,10,16", c2: "14,14,22", c3: "10,10,16" };
+  let curCover = { ...NEUTRAL_DARK };
   let flowPhase = 0;
+  let studioFlowPhase = 0;
   let themePhase = 0;
   let squigPhase = 0;
   let squigAmp = 0;
+  let studioSquigAmp = 1;
   let lastTs = performance.now();
   let animKind = "";
   let themeAccent = "#e5383b";
   let themeBg = "#141418";
   let reducedMotion = false;
   let studioPreviewPlaying = true;
+  let needsCssInit = true;
+  let needsSeekRedraw = true;
+  let lastSeekKey = "";
+
+  function lruSet(map, key, val) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    while (map.size > MAX_CACHE) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
+    }
+  }
 
   function rgbToHsv(r, g, b) {
     r /= 255; g /= 255; b /= 255;
@@ -57,7 +74,22 @@ window.SaveNookFX = (() => {
     r.setProperty("--cov-c3", pal.c3);
   }
 
+  function applyFlowVars(ph) {
+    const r = document.documentElement.style;
+    const x1 = 26 + 24 * Math.cos(ph * 0.9);
+    const y1 = 26 + 18 * Math.sin(ph * 0.7);
+    const x2 = 74 + 22 * Math.sin(ph * 0.8 + 1.4);
+    const y2 = 68 + 20 * Math.cos(ph * 0.65 + 0.8);
+    r.setProperty("--fx1", x1.toFixed(1) + "%");
+    r.setProperty("--fy1", y1.toFixed(1) + "%");
+    r.setProperty("--fx2", x2.toFixed(1) + "%");
+    r.setProperty("--fy2", y2.toFixed(1) + "%");
+  }
+
+  let extractSeq = 0;
+
   function extractCoverPalette(imgUrl, fallbackAccent, fallbackAccent2, onDone) {
+    const seq = ++extractSeq;
     const fb = {
       c1: hexToRgbStr(fallbackAccent),
       c2: hexToRgbStr(fallbackAccent2 || "#6366f1"),
@@ -70,13 +102,17 @@ window.SaveNookFX = (() => {
     }
     if (paletteCache.has(imgUrl)) {
       const p = paletteCache.get(imgUrl);
+      lruSet(paletteCache, imgUrl, p);
       applyCoverVars(p);
       if (onDone) onDone(p);
       return;
     }
+    // Start cleanly from dark neutral (never flash bright red while image decodes!)
+    applyCoverVars(NEUTRAL_DARK);
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
+      if (seq !== extractSeq) return;
       try {
         const cv = document.createElement("canvas");
         cv.width = 28; cv.height = 28;
@@ -99,7 +135,7 @@ window.SaveNookFX = (() => {
           .filter(i => cnt[i] > 0)
           .sort((a, b) => sc[b] - sc[a]);
         if (!ranked.length) {
-          paletteCache.set(imgUrl, fb);
+          lruSet(paletteCache, imgUrl, fb);
           applyCoverVars(fb);
           if (onDone) onDone(fb);
           return;
@@ -117,9 +153,13 @@ window.SaveNookFX = (() => {
           const [h, s, v] = rgbToHsv(rgb1[0], rgb1[1], rgb1[2]);
           rgb2 = hsvToRgb((h + 38) % 360, s, Math.max(0.32, Math.min(0.72, v * 0.85)));
         }
-        const rgb3 = [Math.round(rgb1[0] * 0.28 + 10 * 0.72), Math.round(rgb1[1] * 0.28 + 10 * 0.72), Math.round(rgb1[2] * 0.28 + 18 * 0.72)];
+        const rgb3 = [
+          Math.round(rgb1[0] * 0.28 + 10 * 0.72),
+          Math.round(rgb1[1] * 0.28 + 10 * 0.72),
+          Math.round(rgb1[2] * 0.28 + 18 * 0.72),
+        ];
         const res = { c1: rgb1.join(","), c2: rgb2.join(","), c3: rgb3.join(",") };
-        paletteCache.set(imgUrl, res);
+        lruSet(paletteCache, imgUrl, res);
         applyCoverVars(res);
         if (onDone) onDone(res);
       } catch (_) {
@@ -128,6 +168,7 @@ window.SaveNookFX = (() => {
       }
     };
     img.onerror = () => {
+      if (seq !== extractSeq) return;
       applyCoverVars(fb);
       if (onDone) onDone(fb);
     };
@@ -152,17 +193,21 @@ window.SaveNookFX = (() => {
     if (!itemId) return placeholderWave("demo");
     if (waveCache.has(itemId)) {
       const w = waveCache.get(itemId);
+      lruSet(waveCache, itemId, w);
+      needsSeekRedraw = true;
       if (onReady) onReady(w);
       return w;
     }
     const ph = placeholderWave(itemId);
+    needsSeekRedraw = true;
     if (onReady) onReady(ph);
     try {
       const r = await fetch(`/api/waveform/${encodeURIComponent(itemId)}`);
       if (r.ok) {
         const d = await r.json();
         if (d.bars && d.bars.length >= 16) {
-          waveCache.set(itemId, d.bars);
+          lruSet(waveCache, itemId, d.bars);
+          needsSeekRedraw = true;
           if (onReady) onReady(d.bars);
           return d.bars;
         }
@@ -179,8 +224,9 @@ window.SaveNookFX = (() => {
   function drawSeekCanvas(cv, opts) {
     if (!cv) return;
     const rect = cv.getBoundingClientRect();
-    const w = Math.max(10, Math.round(rect.width));
-    const h = Math.max(10, Math.round(rect.height));
+    if (rect.width < 8 || rect.height < 8) return;
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr);
@@ -227,7 +273,6 @@ window.SaveNookFX = (() => {
       const startX = pad, endX = Math.max(startX + 1, w - pad);
       const thumbX = startX + (endX - startX) * frac;
       const sw = opts.slim ? 2.8 : 3.6;
-      // Right inactive line
       if (endX - thumbX > 1) {
         ctx.strokeStyle = inactive;
         ctx.lineWidth = sw;
@@ -237,7 +282,6 @@ window.SaveNookFX = (() => {
         ctx.lineTo(endX, cy);
         ctx.stroke();
       }
-      // Left active wave
       if (thumbX - startX > 2) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = sw;
@@ -252,7 +296,6 @@ window.SaveNookFX = (() => {
         }
         ctx.stroke();
       }
-      // Crisp vertical pill thumb
       const ph = dragging ? (opts.slim ? 13 : 18) : (opts.slim ? 10 : 14);
       const pw = opts.slim ? 3.5 : 4.5;
       ctx.fillStyle = "#ffffff";
@@ -292,17 +335,20 @@ window.SaveNookFX = (() => {
     cv.addEventListener("pointerdown", (e) => {
       dragging = true;
       cv._dragging = true;
+      needsSeekRedraw = true;
       cv.setPointerCapture(e.pointerId);
       onInputFrac(calc(e));
     });
     cv.addEventListener("pointermove", (e) => {
       if (!dragging) return;
+      needsSeekRedraw = true;
       onInputFrac(calc(e));
     });
     const finish = (e) => {
       if (!dragging) return;
       dragging = false;
       cv._dragging = false;
+      needsSeekRedraw = true;
       onCommitFrac(calc(e));
     };
     cv.addEventListener("pointerup", finish);
@@ -310,9 +356,10 @@ window.SaveNookFX = (() => {
   }
 
   function drawThemeCanvas(cv, kind, phase) {
-    if (!cv) return;
+    if (!cv || !kind) return;
     const w = cv.clientWidth || window.innerWidth;
     const h = cv.clientHeight || window.innerHeight;
+    if (w < 8 || h < 8) return;
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const cw = Math.max(10, Math.round(w * dpr));
     const ch = Math.max(10, Math.round(h * dpr));
@@ -407,57 +454,99 @@ window.SaveNookFX = (() => {
     }
   }
 
+  function paintStaticThemeCanvases() {
+    if (!animKind) return;
+    const cv = document.getElementById("themeBgCanvas");
+    if (cv) drawThemeCanvas(cv, animKind, themePhase);
+    const pcv = document.getElementById("studioThemeCv");
+    if (pcv) drawThemeCanvas(pcv, animKind, themePhase);
+    const plcv = document.getElementById("playerThemeCv");
+    if (plcv && !plcv.classList.contains("hidden")) drawThemeCanvas(plcv, animKind, themePhase);
+  }
+
   function setThemeConfig(pal, redMotion) {
     animKind = pal && pal.animated ? (pal.anim_kind || "") : "";
     themeAccent = (pal && pal.accent) || "#e5383b";
     themeBg = (pal && pal.bg) || "#141418";
     reducedMotion = !!redMotion;
+    needsSeekRedraw = true;
     const cv = document.getElementById("themeBgCanvas");
     if (cv) {
       cv.classList.toggle("hidden", !animKind);
-      if (animKind) drawThemeCanvas(cv, animKind, themePhase);
     }
+    paintStaticThemeCanvases();
+  }
+
+  function requestRedraw() {
+    needsSeekRedraw = true;
+    paintStaticThemeCanvases();
   }
 
   function startLoop(getStateFn) {
+    applyCoverVars(NEUTRAL_DARK);
+    applyFlowVars(0);
+    needsCssInit = false;
+
     function tick(now) {
       const dt = Math.min(0.08, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
       if (!document.hidden && getStateFn) {
         const st = getStateFn();
         const red = !!st.reducedMotion;
-        // 1. Live Animated Theme Canvas
+        const studioOpen = !!st.studioOpen;
+
+        // 1. Live Animated Theme Canvases (only animate when enabled & not reducedMotion)
         if (animKind && !red) {
           themePhase = (themePhase + dt * 0.65) % 628;
           const cv = document.getElementById("themeBgCanvas");
           if (cv) drawThemeCanvas(cv, animKind, themePhase);
-          const pcv = document.getElementById("studioThemeCv");
-          if (pcv) drawThemeCanvas(pcv, animKind, themePhase);
+          if (studioOpen) {
+            const pcv = document.getElementById("studioThemeCv");
+            if (pcv) drawThemeCanvas(pcv, animKind, themePhase);
+          }
+          if (st.playerThemeVisible) {
+            const plcv = document.getElementById("playerThemeCv");
+            if (plcv) drawThemeCanvas(plcv, animKind, themePhase);
+          }
         }
-        // 2. Pause-aware Live Cover Flow (flows when playing by default, holds gently on pause!)
-        const fm = st.flowMotion || "playing";
-        const studioOpen = !!st.studioOpen;
-        const flowActive = !red && fm !== "off" && (fm === "always" || st.isPlaying || (studioOpen && studioPreviewPlaying));
-        if (flowActive) {
-          flowPhase = (flowPhase + dt * 0.55) % 628;
-        }
-        const r = document.documentElement.style;
-        const x1 = 26 + 24 * Math.cos(flowPhase * 0.9);
-        const y1 = 26 + 18 * Math.sin(flowPhase * 0.7);
-        const x2 = 74 + 22 * Math.sin(flowPhase * 0.8 + 1.4);
-        const y2 = 68 + 20 * Math.cos(flowPhase * 0.65 + 0.8);
-        r.setProperty("--fx1", x1.toFixed(1) + "%");
-        r.setProperty("--fy1", y1.toFixed(1) + "%");
-        r.setProperty("--fx2", x2.toFixed(1) + "%");
-        r.setProperty("--fy2", y2.toFixed(1) + "%");
 
-        // 3. Squiggly + Waveform canvas redraw
-        const targetAmp = (st.isPlaying || (studioOpen && studioPreviewPlaying)) ? 1 : 0;
+        // 2. Pause-aware Live Cover Flow — ZERO DOM writes when idle!
+        const fm = st.flowMotion || "playing";
+        const activePlay = studioOpen ? studioPreviewPlaying : !!st.isPlaying;
+        const flowActive = !red && fm !== "off" && (fm === "always" || activePlay);
+        if (flowActive) {
+          if (studioOpen) {
+            studioFlowPhase = (studioFlowPhase + dt * 0.55) % 628;
+            applyFlowVars(studioFlowPhase);
+          } else {
+            flowPhase = (flowPhase + dt * 0.55) % 628;
+            applyFlowVars(flowPhase);
+          }
+        } else if (needsCssInit) {
+          applyFlowVars(flowPhase);
+          needsCssInit = false;
+        }
+
+        // 3. Squiggly + Waveform canvas redraw ONLY when dirty or animating
+        const targetAmp = st.isPlaying ? 1 : 0;
+        const targetStudioAmp = studioPreviewPlaying ? 1 : 0;
+        const prevAmp = squigAmp, prevStAmp = studioSquigAmp;
         squigAmp += (targetAmp - squigAmp) * Math.min(1, dt * 8);
-        if (!red && (st.isPlaying || (studioOpen && studioPreviewPlaying))) {
+        studioSquigAmp += (targetStudioAmp - studioSquigAmp) * Math.min(1, dt * 8);
+        if (Math.abs(squigAmp - targetAmp) < 0.005) squigAmp = targetAmp;
+        if (Math.abs(studioSquigAmp - targetStudioAmp) < 0.005) studioSquigAmp = targetStudioAmp;
+
+        const ampMoving = Math.abs(squigAmp - prevAmp) > 0.0005 || (studioOpen && Math.abs(studioSquigAmp - prevStAmp) > 0.0005);
+        const squigAnimating = !red && ((st.isPlaying && st.hasSquiggly) || (studioOpen && studioPreviewPlaying && st.studioHasSquiggly));
+        if (squigAnimating) {
           squigPhase = (squigPhase + dt * 5.0) % 628;
         }
-        if (st.drawSeekbars) st.drawSeekbars(squigAmp);
+        const seekKey = `${st.seekSig || ""}|${studioOpen ? 1 : 0}`;
+        if (needsSeekRedraw || squigAnimating || ampMoving || seekKey !== lastSeekKey) {
+          lastSeekKey = seekKey;
+          needsSeekRedraw = false;
+          if (st.drawSeekbars) st.drawSeekbars(squigAmp, studioSquigAmp);
+        }
       }
       requestAnimationFrame(tick);
     }
@@ -471,6 +560,10 @@ window.SaveNookFX = (() => {
     let dragging = false;
 
     const update = () => {
+      if (!pageEl.classList.contains("active")) {
+        barEl.classList.add("hidden");
+        return;
+      }
       const sh = pageEl.scrollHeight, ch = pageEl.clientHeight;
       if (sh <= ch + 24) {
         barEl.classList.add("hidden");
@@ -541,10 +634,16 @@ window.SaveNookFX = (() => {
     drawSeekCanvas,
     bindCanvasScrub,
     setThemeConfig,
+    paintStaticThemeCanvases,
+    requestRedraw,
     startLoop,
     initLibraryScrollbar,
     getCover: () => curCover,
     getStudioPlaying: () => studioPreviewPlaying,
-    toggleStudioPlaying: () => { studioPreviewPlaying = !studioPreviewPlaying; return studioPreviewPlaying; },
+    toggleStudioPlaying: () => {
+      studioPreviewPlaying = !studioPreviewPlaying;
+      needsSeekRedraw = true;
+      return studioPreviewPlaying;
+    },
   };
 })();

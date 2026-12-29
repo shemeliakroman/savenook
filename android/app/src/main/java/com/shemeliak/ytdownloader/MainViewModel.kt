@@ -42,6 +42,7 @@ data class UiState(
     val activeTrackStyle: String = "border", // border | theme_fill | cover_fill | cover_flow
     val miniPlayerStyle: String = "default", // default | theme_fill | cover_fill | cover_flow
     val playerBgStyle: String = "flow",      // flow | static | theme | dark
+    val playerLayout: String = "classic",    // classic | deck | stream | immersive
     val flowMotion: String = "playing",      // playing | always | off
     val seekbarStyle: String = "sleek",      // sleek | waveform | squiggly | slim
     val miniSeekbarStyle: String = "sleek",  // sleek | waveform | squiggly | slim
@@ -201,6 +202,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             activeTrackStyle = prefs.getString("active_track_style", "border") ?: "border",
             miniPlayerStyle = prefs.getString("mini_player_style", "default") ?: "default",
             playerBgStyle = prefs.getString("player_bg_style", "flow") ?: "flow",
+            playerLayout = prefs.getString("player_layout", "classic") ?: "classic",
             flowMotion = prefs.getString("flow_motion", "playing") ?: "playing",
             seekbarStyle = prefs.getString("seekbar_style", "sleek") ?: "sleek",
             miniSeekbarStyle = prefs.getString("mini_seekbar_style", "sleek") ?: "sleek",
@@ -1025,7 +1027,17 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun toggleFavorite(item: MediaItem) {
         viewModelScope.launch(Dispatchers.IO) {
-            libraryRepo.toggleFavorite(item.id)
+            val nowFav = libraryRepo.toggleFavorite(item.id)
+            _ui.update { cur ->
+                cur.copy(
+                    currentPlayerItem = if (cur.currentPlayerItem?.id == item.id) {
+                        cur.currentPlayerItem.copy(favorite = nowFav)
+                    } else cur.currentPlayerItem,
+                    playerQueue = cur.playerQueue.map {
+                        if (it.id == item.id) it.copy(favorite = nowFav) else it
+                    },
+                )
+            }
             reloadLibraryState()
         }
     }
@@ -1256,6 +1268,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (style !in setOf("flow", "static", "theme", "dark")) return
         prefs.edit().putString("player_bg_style", style).apply()
         _ui.update { it.copy(playerBgStyle = style) }
+    }
+
+    fun setPlayerLayout(layout: String) {
+        if (layout !in setOf("classic", "deck", "stream", "immersive")) return
+        prefs.edit().putString("player_layout", layout).apply()
+        _ui.update { it.copy(playerLayout = layout) }
     }
 
     fun setFlowMotion(mode: String) {

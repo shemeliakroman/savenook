@@ -1438,7 +1438,7 @@ class Library:
 
     def cache_size_bytes(self):
         total = 0
-        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics"):
+        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics", self.app_dir / "waveforms"):
             if d.exists():
                 for p in d.rglob("*"):
                     if p.is_file():
@@ -1450,7 +1450,7 @@ class Library:
 
     def clear_cache(self):
         removed = 0
-        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics"):
+        for d in (self.thumbs_dir, self.app_dir / "remux_cache", self.app_dir / "lyrics", self.app_dir / "waveforms"):
             if d.exists():
                 for p in d.rglob("*"):
                     if p.is_file():

@@ -269,7 +269,7 @@ fun CustomizationStudioScreen(
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = if (previewPlaying) "Playing" else "Paused",
+                                        text = I18n.tr(state.lang, if (previewPlaying) "studio_playing" else "studio_paused"),
                                         color = Color.White,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -577,7 +577,22 @@ fun CustomizationStudioScreen(
                     )
                 }
 
-                // Section 5: Full-Screen Player Background & Cover Flow Motion
+                // Section 5a: Full-Screen Player Layout (4 distinct skins!)
+                StudioSectionCard(title = I18n.tr(state.lang, "player_layout_label"), palette = palette) {
+                    StyleGrid2x2(
+                        options = listOf(
+                            "classic" to I18n.tr(state.lang, "playout_classic"),
+                            "deck" to I18n.tr(state.lang, "playout_deck"),
+                            "stream" to I18n.tr(state.lang, "playout_stream"),
+                            "immersive" to I18n.tr(state.lang, "playout_immersive"),
+                        ),
+                        selected = state.playerLayout,
+                        palette = palette,
+                        onSelect = vm::setPlayerLayout,
+                    )
+                }
+
+                // Section 5b: Full-Screen Player Background & Cover Flow Motion
                 StudioSectionCard(title = I18n.tr(state.lang, "player_bg_label"), palette = palette) {
                     StyleGrid2x2(
                         options = listOf(
@@ -783,6 +798,9 @@ private fun StyleGrid2x2(
                             "squiggly" -> Brush.horizontalGradient(listOf(Color(0xFF2DD4BF), Color(0xFF38BDF8)))
                             "slim" -> Brush.horizontalGradient(listOf(palette.textMuted, palette.accent))
                             "dark" -> Brush.horizontalGradient(listOf(Color(0xFF0A0A0E), Color(0xFF1F1F2B)))
+                            "deck" -> Brush.verticalGradient(listOf(Color(0xFF2B2B32), palette.accent))
+                            "stream" -> Brush.verticalGradient(listOf(Color(0xFF14141A), Color.White))
+                            "immersive" -> Brush.verticalGradient(listOf(Color(0xFF3A3A48), Color(0xFF0A0A0E)))
                             else -> Brush.horizontalGradient(listOf(palette.card, palette.accent))
                         }
                         Box(

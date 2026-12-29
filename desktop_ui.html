@@ -253,14 +253,17 @@ body.at-cover_flow .track-card.playing .play-sq{
 }
 body.at-theme_fill .track-card.playing .icon-btn,
 body.at-cover_fill .track-card.playing .icon-btn,
-body.at-cover_flow .track-card.playing .icon-btn{
+body.at-cover_flow .track-card.playing .icon-btn,
+body.at-theme_fill .grid-card.playing .icon-btn,
+body.at-cover_fill .grid-card.playing .icon-btn,
+body.at-cover_flow .grid-card.playing .icon-btn{
   background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.22);color:#fff;
 }
 
-/* Interactive fast-scrollbar on Library */
+/* Interactive fast-scrollbar on Library (mounted inside .viewport so it adapts to Mini-Player automatically) */
 #pageLibrary::-webkit-scrollbar{width:0;height:0}
 .fast-scroll{
-  position:fixed;top:62px;right:6px;bottom:86px;width:20px;z-index:22;
+  position:absolute;top:10px;right:6px;bottom:10px;width:18px;z-index:22;
   opacity:.22;transition:opacity .2s;cursor:pointer;
 }
 .fast-scroll:hover,.fast-scroll.active,.fast-scroll.dragging{opacity:1}
@@ -319,7 +322,166 @@ body.at-cover_flow .track-card.playing .icon-btn{
 }
 .player-bg.pbg-theme{background:transparent}
 .player-bg.pbg-dark{background:#08080c}
-.player-overlay.pbg-theme-mode{background:color-mix(in srgb, var(--bg) 72%, transparent)}
+.player-overlay.pbg-theme-mode{background:var(--bg)}
+.player-theme-cv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.player-overlay.pbg-theme-mode.light-scrim::after{
+  content:"";position:absolute;inset:0;background:rgba(0,0,0,.58);pointer-events:none;z-index:1;
+}
+
+/* 4 Selectable Full-Screen Audio Player Layouts */
+.player-overlay:not(.pl-classic) .player-hud-top,
+.player-overlay:not(.pl-classic) #audioCenter,
+.player-overlay:not(.pl-classic) .player-hud-bottom{display:none!important}
+.pl-skin{position:relative;z-index:3;flex:1;min-height:0;display:none;flex-direction:column}
+.player-overlay.pl-deck #plDeckWrap{display:flex}
+.player-overlay.pl-stream #plStreamWrap{display:flex}
+.player-overlay.pl-immersive #plImmersiveWrap{display:flex}
+
+/* Layout 1: DECK (AIMP-inspired) */
+.deck-upper{
+  flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
+  padding:10px 22px 6px;gap:6px;width:100%;max-width:780px;margin:0 auto;
+}
+.deck-top{width:100%;display:flex;align-items:center;justify-content:space-between}
+.deck-art-stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:6px 0}
+.deck-art-frame{
+  height:min(280px,38vh);aspect-ratio:1.42;max-width:94%;border-radius:12px;
+  background:rgba(0,0,0,.38);box-shadow:0 18px 48px rgba(0,0,0,.55);
+  overflow:hidden;display:flex;align-items:center;justify-content:center;
+}
+.deck-art-frame img{height:100%;max-width:100%;object-fit:contain}
+.deck-meta-row{width:100%;display:flex;align-items:center;gap:10px;padding:4px 0}
+.deck-seek-area{width:100%;display:flex;flex-direction:column;gap:4px}
+.deck-bottom-panel{
+  width:100%;flex-shrink:0;padding:14px 26px 14px;
+  background:linear-gradient(180deg, var(--deck-top, var(--accent)), var(--deck-bot, color-mix(in srgb,var(--accent) 72%,#000)));
+  display:flex;flex-direction:column;align-items:center;gap:10px;
+}
+.deck-ctrl-row{width:100%;max-width:640px;display:flex;align-items:center;justify-content:space-between}
+.deck-ring-play{
+  width:68px;height:68px;border-radius:50%;border:4px solid #fff;background:transparent;color:#fff;
+  display:flex;align-items:center;justify-content:center;transition:transform .12s,background .15s;
+}
+.deck-ring-play:hover{transform:scale(1.05);background:rgba(255,255,255,.12)}
+.deck-status-row{
+  width:100%;max-width:640px;display:flex;align-items:center;justify-content:space-between;
+  font-size:13px;font-weight:600;color:rgba(255,255,255,.92);
+}
+.deck-stat-btn{padding:4px 9px;border-radius:8px;color:inherit;display:inline-flex;align-items:center;gap:5px;transition:background .15s}
+.deck-stat-btn:hover{background:rgba(255,255,255,.14)}
+
+/* Layout 2: STREAM (YT Music-inspired) */
+.stream-inner{
+  flex:1;min-height:0;width:100%;max-width:700px;margin:0 auto;
+  padding:12px 24px 12px;display:flex;flex-direction:column;gap:10px;
+}
+.stream-top{display:flex;align-items:center;justify-content:space-between}
+.stream-pill-switch{
+  display:inline-flex;align-items:center;padding:3px;border-radius:99px;
+  background:rgba(255,255,255,.14);backdrop-filter:blur(8px);
+}
+.stream-sw-btn{
+  padding:6px 16px;border-radius:99px;color:#fff;display:inline-flex;align-items:center;justify-content:center;
+  transition:background .15s;
+}
+.stream-sw-btn.active{background:rgba(255,255,255,.26)}
+.stream-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.stream-art-box{
+  height:min(300px,40vh);aspect-ratio:1.15;max-width:100%;border-radius:14px;overflow:hidden;
+  background:#1a1a22;display:flex;align-items:center;justify-content:center;cursor:pointer;
+  box-shadow:0 18px 46px rgba(0,0,0,.5);
+}
+.stream-art-box img{width:100%;height:100%;object-fit:cover}
+.stream-lyrics-box{
+  width:100%;height:100%;border-radius:16px;background:rgba(0,0,0,.42);
+  border:1px solid rgba(255,255,255,.11);padding:14px 16px;overflow-y:auto;
+  display:flex;flex-direction:column;gap:6px;
+}
+.stream-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer}
+.stream-pills{display:flex;align-items:center;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+.stream-pills::-webkit-scrollbar{display:none}
+.stream-pill{
+  height:34px;padding:0 13px;border-radius:99px;background:rgba(255,255,255,.13);color:#fff;
+  font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0;
+  transition:background .15s;
+}
+.stream-pill:hover{background:rgba(255,255,255,.22)}
+.stream-pill.active{background:color-mix(in srgb,var(--accent) 36%,rgba(0,0,0,.3));border:1px solid color-mix(in srgb,var(--accent) 70%,transparent);color:#fff}
+.stream-ctrl-row{display:flex;align-items:center;justify-content:space-between;padding:2px 8px}
+.stream-white-play{
+  width:66px;height:66px;border-radius:50%;background:#fff;color:#0e0e14;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(0,0,0,.45);
+  transition:transform .12s;
+}
+.stream-white-play:hover{transform:scale(1.05)}
+.stream-upnext{
+  display:flex;flex-direction:column;align-items:center;gap:5px;padding:6px 12px;border-radius:10px;cursor:pointer;
+}
+.stream-upnext:hover{background:rgba(255,255,255,.08)}
+.stream-upnext-bar{width:34px;height:3.5px;border-radius:99px;background:rgba(255,255,255,.35)}
+
+/* Layout 3: IMMERSIVE ART (SoundCloud-inspired) */
+#plImmersiveWrap{background:#000}
+.imm-card{
+  flex:1;min-height:0;position:relative;border-radius:0 0 26px 26px;overflow:hidden;
+  background:#141418;display:flex;flex-direction:column;justify-content:space-between;
+}
+.imm-bg-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scale(1.04);pointer-events:none}
+.imm-bg-flow{
+  position:absolute;inset:0;pointer-events:none;
+  background:
+    radial-gradient(circle at var(--fx1) var(--fy1), rgba(var(--cov-c1),.42), transparent 62%),
+    radial-gradient(circle at var(--fx2) var(--fy2), rgba(var(--cov-c2),.34), transparent 66%);
+}
+.imm-vignette{
+  position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(180deg,rgba(0,0,0,.48) 0%,rgba(0,0,0,.18) 38%,rgba(0,0,0,.28) 65%,rgba(0,0,0,.78) 100%);
+}
+.imm-fg{
+  position:relative;z-index:2;flex:1;min-height:0;padding:16px 22px 14px;
+  display:flex;flex-direction:column;justify-content:space-between;
+  width:100%;max-width:860px;margin:0 auto;
+}
+.imm-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.imm-chips{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;max-width:78%}
+.imm-chip{background:rgba(0,0,0,.85);color:#fff;padding:4px 10px;border-radius:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.imm-chip.title{font-size:17px;font-weight:700}
+.imm-chip.artist{font-size:13.5px;color:#dadce6;font-weight:500}
+.imm-chip.meta{font-size:11.5px;color:#d0d0de;display:inline-flex;align-items:center;gap:5px}
+.imm-white-col{display:flex;flex-direction:column;gap:10px;flex-shrink:0}
+.imm-white-btn{
+  width:38px;height:38px;border-radius:50%;background:rgba(255,255,255,.94);color:#141418;
+  display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.35);
+  transition:transform .12s;
+}
+.imm-white-btn:hover{transform:scale(1.06)}
+.imm-center-row{display:flex;align-items:center;justify-content:space-between;padding:0 10px;cursor:pointer}
+.imm-dark-btn{
+  width:46px;height:46px;border-radius:50%;background:rgba(0,0,0,.68);color:#fff;
+  display:flex;align-items:center;justify-content:center;transition:transform .12s,background .15s;
+}
+.imm-dark-btn:hover{transform:scale(1.06);background:rgba(0,0,0,.84)}
+.imm-dark-btn.play{width:64px;height:64px}
+.imm-bottom{display:flex;flex-direction:column;align-items:center;gap:8px;width:100%}
+.imm-time-badge{background:rgba(0,0,0,.74);color:#fff;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:600}
+.imm-capsule{
+  width:100%;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;
+  background:rgba(20,20,24,.88);border:1px solid rgba(255,255,255,.11);backdrop-filter:blur(10px);
+}
+.imm-dock{
+  height:56px;flex-shrink:0;background:#000;display:flex;align-items:center;justify-content:space-around;
+  max-width:700px;width:100%;margin:0 auto;padding:0 16px;
+}
+
+/* Studio miniature layout wireframes */
+.playout-thumb{
+  height:42px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:#12121a;
+  display:flex;flex-direction:column;overflow:hidden;position:relative;
+}
+.playout-thumb.classic{align-items:center;justify-content:center;gap:4px;padding:5px}
+.playout-thumb.deck{justify-content:space-between}
+.playout-thumb.stream{padding:5px 7px;justify-content:space-between}
+.playout-thumb.immersive{background:linear-gradient(135deg,rgba(var(--cov-c1),.7),rgba(var(--cov-c2),.55));justify-content:space-between}
 
 /* Customization Studio Sub-Overlay */
 .studio-overlay{
@@ -783,12 +945,12 @@ body.at-cover_flow .track-card.playing .icon-btn{
         <!-- Items container -->
         <div id="libItemsWrap"></div>
       </div>
-      <div class="fast-scroll hidden" id="libFastScroll">
-        <div class="fast-scroll-track"></div>
-        <div class="fast-scroll-thumb" id="libFastThumb"></div>
-        <div class="fast-scroll-bubble" id="libFastBubble"></div>
-      </div>
     </section>
+    <div class="fast-scroll hidden" id="libFastScroll">
+      <div class="fast-scroll-track"></div>
+      <div class="fast-scroll-thumb" id="libFastThumb"></div>
+      <div class="fast-scroll-bubble" id="libFastBubble"></div>
+    </div>
   </main>
 
   <!-- Persistent Mini-Player -->
@@ -843,7 +1005,8 @@ body.at-cover_flow .track-card.playing .icon-btn{
 </div>
 
 <!-- TRUE IN-APP EMBEDDED FULL-SCREEN VIDEO & AUDIO PLAYER -->
-<div class="player-overlay" id="playerOverlay">
+<div class="player-overlay pl-classic" id="playerOverlay">
+  <canvas id="playerThemeCv" class="player-theme-cv hidden"></canvas>
   <div class="player-bg" id="playerBg"></div>
   <div class="player-video-wrap" id="videoWrap">
     <video id="videoEl" playsinline></video>
@@ -912,6 +1075,185 @@ body.at-cover_flow .track-card.playing .icon-btn{
       <input type="range" class="sleek-range slim grow" id="pVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
       <button class="p-icon" style="width:32px;height:32px" onclick="setVolume(volume+0.05)" title="Volume up"><span data-ic="vol_up" data-sz="19"></span></button>
       <span id="pVolPct" style="font-size:12px;color:#b8b8c8;width:36px;text-align:right">85%</span>
+    </div>
+  </div>
+
+  <!-- LAYOUT 1: DECK (AIMP-inspired) -->
+  <div class="pl-skin" id="plDeckWrap">
+    <div class="deck-upper">
+      <div class="deck-top">
+        <div class="row">
+          <button class="p-icon" onclick="toggleDrawer('queue')" title="Queue"><span data-ic="menu" data-sz="24"></span></button>
+          <button class="p-icon" onclick="closeFullPlayer()" title="Close"><span data-ic="chev_down" data-sz="25"></span></button>
+        </div>
+        <div class="row">
+          <button class="p-icon" id="dFavBtn" onclick="toggleCurrentFavorite()" title="Favorite"></button>
+          <button class="p-icon" onclick="toggleDrawer('eq')" title="Equalizer"><span data-ic="tune" data-sz="22"></span></button>
+          <button class="p-icon" id="dSleepBtn" onclick="openSleepMenu(event)" title="Sleep timer"><span data-ic="alarm" data-sz="22"></span></button>
+        </div>
+      </div>
+
+      <div class="deck-art-stage" onclick="togglePlayPause()">
+        <div class="deck-art-frame" id="dArtBox"></div>
+      </div>
+
+      <div class="deck-meta-row">
+        <button class="p-icon" onclick="openPlayerPlaylistMenu(event)" title="Playlists"><span data-ic="bookmark" data-sz="22"></span></button>
+        <div class="grow" style="text-align:center;min-width:0">
+          <div id="dTitle" style="font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+          <div id="dArtist" style="font-size:13.5px;color:#d0d0dc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+          <div id="dMeta" style="font-size:11.5px;color:#a8a8b6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        </div>
+        <button class="p-icon" onclick="openPlayerMoreMenu(event)" title="More"><span data-ic="more" data-sz="22"></span></button>
+      </div>
+
+      <div class="row-nowrap hidden" id="deckVolRow" style="width:100%;max-width:520px">
+        <button class="p-icon" style="width:30px;height:30px" id="dMuteBtn" onclick="toggleMute()"></button>
+        <input type="range" class="sleek-range slim grow" id="dVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
+        <span id="dVolPct" style="font-size:12px;color:#c8c8d6;width:36px;text-align:right">85%</span>
+      </div>
+
+      <div class="deck-seek-area">
+        <input type="range" class="sleek-range" id="dSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+        <canvas id="dSeekCv" class="seek-canvas hidden"></canvas>
+        <div class="row-between" style="font-size:12px;color:#d0d0de">
+          <span id="dCur">0:00</span>
+          <span id="dDur">0:00</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="deck-bottom-panel" id="deckBottomPanel">
+      <div class="deck-ctrl-row">
+        <button class="p-icon" id="dShuffleBtn" onclick="toggleShuffle()" title="Shuffle"><span data-ic="shuffle" data-sz="24"></span></button>
+        <button class="p-icon lg" onclick="stepQueue(-1)" title="Previous"><span data-ic="chev_left" data-sz="36"></span></button>
+        <button class="deck-ring-play" id="dPlayBtn" onclick="togglePlayPause()"></button>
+        <button class="p-icon lg" onclick="stepQueue(1)" title="Next"><span data-ic="chev_right" data-sz="36"></span></button>
+        <button class="p-icon" id="dRepeatBtn" onclick="cycleRepeat()" title="Repeat"></button>
+      </div>
+      <div class="deck-status-row">
+        <button class="deck-stat-btn" id="dSpeedBtn" onclick="cycleSpeed()">x1.00</button>
+        <button class="deck-stat-btn" id="dQueuePos" onclick="toggleDrawer('queue')">1/1</button>
+        <button class="deck-stat-btn" id="dVolChip" onclick="toggleDeckVol()"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LAYOUT 2: STREAM (YT Music-inspired) -->
+  <div class="pl-skin" id="plStreamWrap">
+    <div class="stream-inner">
+      <div class="stream-top">
+        <button class="p-icon" onclick="closeFullPlayer()" title="Close"><span data-ic="chev_down" data-sz="26"></span></button>
+        <div class="stream-pill-switch">
+          <button class="stream-sw-btn active" id="sTabCover" onclick="setStreamLyricsMode(false)" title="Cover"><span data-ic="headphones" data-sz="18"></span></button>
+          <button class="stream-sw-btn" id="sTabLyrics" onclick="setStreamLyricsMode(true)" title="Lyrics"><span data-ic="lyrics" data-sz="18"></span></button>
+        </div>
+        <div class="row">
+          <button class="p-icon" onclick="openCurrentExternal()" title="Open external"><span data-ic="open_ext" data-sz="20"></span></button>
+          <button class="p-icon" onclick="openPlayerMoreMenu(event)" title="More"><span data-ic="more" data-sz="21"></span></button>
+        </div>
+      </div>
+
+      <div class="stream-stage">
+        <div class="stream-art-box" id="sArtBox" onclick="togglePlayPause()"></div>
+        <div class="stream-lyrics-box hidden" id="sLyricsBox"></div>
+      </div>
+
+      <div class="stream-title-row" onclick="toggleDrawer('queue')">
+        <div class="grow" style="min-width:0">
+          <div id="sTitle" style="font-size:21px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+          <div id="sArtist" style="font-size:14px;color:#b8b8c6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        </div>
+        <span style="color:rgba(255,255,255,.78)" data-ic="chev_right" data-sz="24"></span>
+      </div>
+
+      <div class="stream-pills">
+        <button class="stream-pill" id="sFavPill" onclick="toggleCurrentFavorite()"></button>
+        <button class="stream-pill" id="sLyricsPill" onclick="setStreamLyricsMode(!streamLyricsMode)"></button>
+        <button class="stream-pill" id="sEqPill" onclick="toggleDrawer('eq')"></button>
+        <button class="stream-pill" id="sVolPill" onclick="toggleStreamVol()"></button>
+        <button class="stream-pill" id="sSleepPill" onclick="openSleepMenu(event)"></button>
+        <button class="stream-pill" id="sSpeedPill" onclick="cycleSpeed()"></button>
+        <button class="stream-pill" id="sPlPill" onclick="openPlayerPlaylistMenu(event)"></button>
+      </div>
+
+      <div class="row-nowrap hidden" id="streamVolRow">
+        <button class="p-icon" style="width:30px;height:30px" id="sMuteBtn" onclick="toggleMute()"></button>
+        <input type="range" class="sleek-range slim grow" id="sVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
+        <span id="sVolPct" style="font-size:12px;color:#c8c8d6;width:36px;text-align:right">85%</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:4px">
+        <input type="range" class="sleek-range" id="sSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+        <canvas id="sSeekCv" class="seek-canvas hidden"></canvas>
+        <div class="row-between" style="font-size:12px;color:#b8b8c4">
+          <span id="sCur">0:00</span>
+          <span id="sDur">0:00</span>
+        </div>
+      </div>
+
+      <div class="stream-ctrl-row">
+        <button class="p-icon" id="sShuffleBtn" onclick="toggleShuffle()" title="Shuffle"><span data-ic="shuffle" data-sz="22"></span></button>
+        <button class="p-icon lg" onclick="stepQueue(-1)" title="Previous"><span data-ic="prev" data-sz="32"></span></button>
+        <button class="stream-white-play" id="sPlayBtn" onclick="togglePlayPause()"></button>
+        <button class="p-icon lg" onclick="stepQueue(1)" title="Next"><span data-ic="next" data-sz="32"></span></button>
+        <button class="p-icon" id="sRepeatBtn" onclick="cycleRepeat()" title="Repeat"></button>
+      </div>
+
+      <div class="stream-upnext" onclick="toggleDrawer('queue')">
+        <div class="stream-upnext-bar"></div>
+        <div id="sUpNextTxt" style="font-size:13px;font-weight:600;color:rgba(255,255,255,.88);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LAYOUT 3: IMMERSIVE ART (SoundCloud-inspired) -->
+  <div class="pl-skin" id="plImmersiveWrap">
+    <div class="imm-card">
+      <img class="imm-bg-img hidden" id="immBgImg" alt="">
+      <div class="imm-bg-flow" id="immBgFlow"></div>
+      <div class="imm-vignette"></div>
+      <div class="imm-fg">
+        <div class="imm-top">
+          <div class="imm-chips">
+            <div class="imm-chip title" id="iTitle"></div>
+            <div class="imm-chip artist hidden" id="iArtist"></div>
+            <div class="imm-chip meta hidden" id="iMeta"></div>
+          </div>
+          <div class="imm-white-col">
+            <button class="imm-white-btn" onclick="closeFullPlayer()" title="Close"><span data-ic="chev_down" data-sz="23"></span></button>
+            <button class="imm-white-btn" onclick="toggleDrawer('eq')" title="Equalizer"><span data-ic="eq" data-sz="20"></span></button>
+          </div>
+        </div>
+
+        <div class="imm-center-row" onclick="togglePlayPause()">
+          <button class="imm-dark-btn" onclick="event.stopPropagation();stepQueue(-1)" title="Previous"><span data-ic="prev" data-sz="24"></span></button>
+          <button class="imm-dark-btn play" id="iPlayBtn" onclick="event.stopPropagation();togglePlayPause()"></button>
+          <button class="imm-dark-btn" onclick="event.stopPropagation();stepQueue(1)" title="Next"><span data-ic="next" data-sz="24"></span></button>
+        </div>
+
+        <div class="imm-bottom">
+          <div class="imm-time-badge" id="iTimeBadge">0:00  |  0:00</div>
+          <div style="width:100%">
+            <input type="range" class="sleek-range" id="iSeek" min="0" max="1000" value="0" oninput="onSeekInput(this.value)" onchange="onSeekCommit(this.value)">
+            <canvas id="iSeekCv" class="seek-canvas hidden"></canvas>
+          </div>
+          <div class="imm-capsule">
+            <button class="p-icon" style="width:30px;height:30px" id="iMuteBtn" onclick="toggleMute()"></button>
+            <input type="range" class="sleek-range slim grow" id="iVolRange" min="0" max="100" value="85" oninput="setVolume(this.value/100)">
+            <button class="p-icon" style="width:30px;height:30px" id="iShuffleBtn" onclick="toggleShuffle()" title="Shuffle"><span data-ic="shuffle" data-sz="18"></span></button>
+            <button class="p-icon" style="width:30px;height:30px" id="iRepeatBtn" onclick="cycleRepeat()" title="Repeat"></button>
+            <button class="deck-stat-btn" style="font-size:12px;font-weight:700" id="iSpeedBtn" onclick="cycleSpeed()">1x</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="imm-dock">
+      <button class="p-icon" id="iFavBtn" onclick="toggleCurrentFavorite()" title="Favorite"></button>
+      <button class="p-icon" onclick="toggleDrawer('lyrics')" title="Lyrics"><span data-ic="lyrics" data-sz="22"></span></button>
+      <button class="p-icon" onclick="revealCurrentItem()" title="Show in folder"><span data-ic="folder" data-sz="21"></span></button>
+      <button class="p-icon" onclick="toggleDrawer('queue')" title="Queue"><span data-ic="queue" data-sz="23"></span></button>
+      <button class="p-icon" onclick="openPlayerMoreMenu(event)" title="More"><span data-ic="more" data-sz="22"></span></button>
     </div>
   </div>
 </div>
@@ -1021,6 +1363,14 @@ let libScrollbarCtl = null;
 let curWaveform = [];
 let studioOpen = false;
 let liveSeekFrac = 0;
+let streamLyricsMode = false;
+let deckVolOpen = false;
+let streamVolOpen = false;
+
+function getActivePlayerLayout(){
+  if(!curItem || curItem.kind==="video") return "classic";
+  return (S && S.settings && S.settings.player_layout) || "classic";
+}
 
 function applyTheme(pal){
   const r = document.documentElement.style;
@@ -1065,28 +1415,45 @@ function applyCustomizationClasses(){
   const pbg = s.player_bg_style || "flow";
   const bgEl = document.getElementById("playerBg");
   const ovEl = document.getElementById("playerOverlay");
+  const plCv = document.getElementById("playerThemeCv");
+  const layout = getActivePlayerLayout();
   if(bgEl && ovEl){
     const isVid = curItem && curItem.kind === "video";
     bgEl.classList.remove("pbg-flow","pbg-static","pbg-theme","pbg-dark");
-    ovEl.classList.remove("pbg-theme-mode");
+    ovEl.classList.remove("pbg-theme-mode","light-scrim","pl-classic","pl-deck","pl-stream","pl-immersive");
+    ovEl.classList.add("pl-" + layout);
     if(isVid){
       bgEl.classList.add("pbg-dark");
+      if(plCv) plCv.classList.add("hidden");
+    } else if(layout === "immersive"){
+      bgEl.classList.add("pbg-dark");
+      if(plCv) plCv.classList.add("hidden");
     } else {
       bgEl.classList.add("pbg-" + pbg);
-      if(pbg === "theme") ovEl.classList.add("pbg-theme-mode");
+      if(pbg === "theme"){
+        ovEl.classList.add("pbg-theme-mode");
+        if(S.theme && S.theme.mode === "light") ovEl.classList.add("light-scrim");
+        if(plCv) plCv.classList.toggle("hidden", !(S.theme && S.theme.animated));
+      } else if(plCv){
+        plCv.classList.add("hidden");
+      }
     }
   }
 
-  // Toggle native range vs canvas seekbar independently for Full Player & Mini-Player
+  // Toggle native range vs canvas seekbar independently for Full Player (all 4 layouts) & Mini-Player
   const pStyle = s.seekbar_style || "sleek";
   const mStyle = s.mini_seekbar_style || "sleek";
-  document.getElementById("pSeek").classList.toggle("hidden", pStyle !== "sleek");
-  document.getElementById("pSeekCv").classList.toggle("hidden", pStyle === "sleek");
+  for(const [rId, cId] of [["pSeek","pSeekCv"],["dSeek","dSeekCv"],["sSeek","sSeekCv"],["iSeek","iSeekCv"]]){
+    const re = document.getElementById(rId), ce = document.getElementById(cId);
+    if(re) re.classList.toggle("hidden", pStyle !== "sleek");
+    if(ce) ce.classList.toggle("hidden", pStyle === "sleek");
+  }
   document.getElementById("miniSeek").classList.toggle("hidden", mStyle !== "sleek");
   document.getElementById("miniSeekCv").classList.toggle("hidden", mStyle === "sleek");
+  if(window.SaveNookFX) SaveNookFX.requestRedraw();
 }
 
-function drawActiveSeekbars(squigAmp){
+function drawActiveSeekbars(squigAmp, studioSquigAmp){
   if(!window.SaveNookFX || !S) return;
   const s = S.settings;
   const acc = S.theme ? S.theme.accent : "#e5383b";
@@ -1096,10 +1463,19 @@ function drawActiveSeekbars(squigAmp){
 
   const pStyle = s.seekbar_style || "sleek";
   if(pStyle !== "sleek" && fullPlayerOpen){
-    const cv = document.getElementById("pSeekCv");
+    const layout = getActivePlayerLayout();
+    const cvId = layout==="deck" ? "dSeekCv" : (layout==="stream" ? "sSeekCv" : (layout==="immersive" ? "iSeekCv" : "pSeekCv"));
+    const cv = document.getElementById(cvId);
+    let barAccent = acc;
+    if(layout==="stream") barAccent = "#ffffff";
+    else if(layout==="deck" && (s.player_bg_style==="flow" || s.player_bg_style==="static")){
+      const cov = SaveNookFX.getCover();
+      if(cov && cov.c1 && cov.c1 !== "10,10,16") barAccent = `rgb(${cov.c1})`;
+    }
     SaveNookFX.drawSeekCanvas(cv, {
-      style: pStyle, frac, accent: acc, bars: curWaveform,
-      inactive: "rgba(255,255,255,0.22)", dragging: cv._dragging, amp: squigAmp,
+      style: pStyle, frac, accent: barAccent, bars: curWaveform,
+      inactive: layout==="immersive" ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.22)",
+      dragging: cv && cv._dragging, amp: squigAmp,
     });
   }
   const mStyle = s.mini_seekbar_style || "sleek";
@@ -1109,16 +1485,28 @@ function drawActiveSeekbars(squigAmp){
     SaveNookFX.drawSeekCanvas(cv, {
       style: mStyle, frac, accent: mFilled ? "#ffffff" : acc, bars: curWaveform, slim: true,
       inactive: mFilled ? "rgba(255,255,255,0.28)" : (S.theme.mode === "light" ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.22)"),
-      dragging: cv._dragging, amp: squigAmp,
+      dragging: cv && cv._dragging, amp: squigAmp,
     });
   }
   if(studioOpen){
-    const stCv = document.getElementById("studioSeekCv");
-    if(stCv){
-      SaveNookFX.drawSeekCanvas(stCv, {
-        style: pStyle === "sleek" ? "slim" : pStyle, frac: 0.42, accent: acc,
-        bars: curWaveform.length ? curWaveform : SaveNookFX.placeholderWave("studio", 44),
-        slim: true, inactive: "rgba(255,255,255,0.26)", amp: squigAmp,
+    const demoBars = curWaveform.length ? curWaveform : SaveNookFX.placeholderWave("studio", 44);
+    const stMiniCv = document.getElementById("studioMiniSeekCv");
+    if(stMiniCv){
+      const mpFilled = (s.mini_player_style || "default") !== "default";
+      SaveNookFX.drawSeekCanvas(stMiniCv, {
+        style: mStyle, frac: 0.42, accent: mpFilled ? "#ffffff" : acc,
+        bars: demoBars, slim: true,
+        inactive: mpFilled ? "rgba(255,255,255,0.30)" : (S.theme.mode === "light" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)"),
+        amp: studioSquigAmp ?? squigAmp,
+      });
+    }
+    const stFullCv = document.getElementById("studioFullSeekCv");
+    if(stFullCv){
+      SaveNookFX.drawSeekCanvas(stFullCv, {
+        style: pStyle, frac: 0.56, accent: acc,
+        bars: demoBars, slim: false,
+        inactive: S.theme.mode === "light" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)",
+        amp: studioSquigAmp ?? squigAmp,
       });
     }
   }
@@ -1154,12 +1542,13 @@ async function init(){
   switchTab(startTab, true);
   await loadLibrary();
 
-  // Bind canvas seekbars & Library fast-scrollbar
+  // Bind canvas seekbars (all 4 layouts + mini-player) & Library fast-scrollbar
   if(window.SaveNookFX){
     const onCIn = (f)=>{ liveSeekFrac = f; onSeekInput(Math.round(f*1000)); };
     const onCOut = (f)=>{ liveSeekFrac = f; onSeekCommit(Math.round(f*1000)); };
-    SaveNookFX.bindCanvasScrub(document.getElementById("pSeekCv"), onCIn, onCOut);
-    SaveNookFX.bindCanvasScrub(document.getElementById("miniSeekCv"), onCIn, onCOut);
+    ["pSeekCv","dSeekCv","sSeekCv","iSeekCv","miniSeekCv"].forEach(id=>{
+      SaveNookFX.bindCanvasScrub(document.getElementById(id), onCIn, onCOut);
+    });
     libScrollbarCtl = SaveNookFX.initLibraryScrollbar(
       document.getElementById("pageLibrary"),
       document.getElementById("libFastScroll"),
@@ -1167,13 +1556,24 @@ async function init(){
       document.getElementById("libFastBubble"),
       ()=>libItems
     );
-    SaveNookFX.startLoop(()=>({
-      isPlaying: isActivePlaying(),
-      flowMotion: (S && S.settings && S.settings.flow_motion) || "playing",
-      reducedMotion: !!(S && S.settings && S.settings.reduced_motion),
-      studioOpen,
-      drawSeekbars: drawActiveSeekbars,
-    }));
+    SaveNookFX.startLoop(()=>{
+      const s = (S && S.settings) || {};
+      const playing = isActivePlaying();
+      const pos = curItem ? (restoredNotStarted ? pendingRestoredPos : (activeMediaEl().currentTime || 0)) : 0;
+      const pbg = s.player_bg_style || "flow";
+      const lay = getActivePlayerLayout();
+      return {
+        isPlaying: playing,
+        flowMotion: s.flow_motion || "playing",
+        reducedMotion: !!s.reduced_motion,
+        studioOpen,
+        playerThemeVisible: !!(fullPlayerOpen && curItem && curItem.kind !== "video" && lay !== "immersive" && pbg === "theme" && S && S.theme && S.theme.animated),
+        hasSquiggly: (fullPlayerOpen && s.seekbar_style === "squiggly") || (!!curItem && s.mini_seekbar_style === "squiggly"),
+        studioHasSquiggly: studioOpen && (s.seekbar_style === "squiggly" || s.mini_seekbar_style === "squiggly"),
+        seekSig: `${curItem?curItem.id:""}|${Math.round(pos*4)}|${isSeeking?liveSeekFrac.toFixed(3):""}|${s.seekbar_style}|${s.mini_seekbar_style}|${lay}|${fullPlayerOpen?1:0}`,
+        drawSeekbars: drawActiveSeekbars,
+      };
+    });
   }
 
   // Restore last played song & exact paused position
@@ -1945,7 +2345,7 @@ function playItem(it, openFull=false, overrideQ=null){
     ensureWebAudio();
     showMiniPlayer(true);
     if(openFull) openFullPlayer();
-    if(S.settings.auto_lyrics !== false) fetchLyrics(it.id, false);
+    if(S.settings.auto_lyrics !== false || streamLyricsMode) fetchLyrics(it.id, false);
   }
   if(window.SaveNookFX){
     SaveNookFX.loadWaveform(it.id, w=>{ curWaveform = w; });
@@ -2065,11 +2465,15 @@ function onSeekInput(v){
   const pct = Number(v)/10;
   const dur = getActiveDuration();
   const sec = (Number(v)/1000) * dur;
-  document.getElementById("miniCur").textContent = fmtTime(sec);
-  document.getElementById("pCur").textContent = fmtTime(sec);
-  const ms = document.getElementById("miniSeek"), ps = document.getElementById("pSeek");
-  ms.value = v; ps.value = v;
-  setRangeFill(ms, pct); setRangeFill(ps, pct);
+  const sCur = fmtTime(sec), sDur = fmtTime(dur);
+  ["miniCur","pCur","dCur","sCur"].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent = sCur; });
+  const ib = document.getElementById("iTimeBadge");
+  if(ib) ib.textContent = `${sCur}  |  ${sDur}`;
+  ["miniSeek","pSeek","dSeek","sSeek","iSeek"].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el){ el.value = v; setRangeFill(el, pct); }
+  });
+  if(window.SaveNookFX) SaveNookFX.requestRedraw();
 }
 function onSeekCommit(v){
   const dur = getActiveDuration();
@@ -2105,15 +2509,100 @@ function toggleMute(){ setVolume(volume>0.01 ? 0 : lastNonZeroVol); }
 function applyVolumeUI(){
   const pct = Math.round(volume*100);
   const icoName = volume<=0.01 ? "vol_off" : (volume<0.5 ? "vol_down" : "vol_up");
-  const mr = document.getElementById("miniVolRange"), pr = document.getElementById("pVolRange");
-  mr.value = pct; pr.value = pct;
-  setRangeFill(mr, pct); setRangeFill(pr, pct);
-  document.getElementById("pVolPct").textContent = `${pct}%`;
+  ["miniVolRange","pVolRange","dVolRange","sVolRange","iVolRange"].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el){ el.value = pct; setRangeFill(el, pct); }
+  });
+  ["pVolPct","dVolPct","sVolPct"].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el) el.textContent = `${pct}%`;
+  });
   const mb = document.getElementById("miniMuteBtn"), pb = document.getElementById("pMuteBtn");
+  const mpFilled = !!(S && S.settings && (S.settings.mini_player_style || "default") !== "default");
   mb.innerHTML = ic(icoName, 17);
   pb.innerHTML = ic(volume<=0.01 ? "vol_off" : "vol_down", 19);
   pb.style.color = volume<=0.01 ? "var(--accent)" : "#d0d0dc";
-  mb.style.color = volume<=0.01 ? "var(--accent)" : "var(--muted)";
+  mb.style.color = mpFilled ? (volume<=0.01 ? "#ffffff" : "rgba(255,255,255,.88)") : (volume<=0.01 ? "var(--accent)" : "var(--muted)");
+  ["dMuteBtn","sMuteBtn","iMuteBtn"].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el){ el.innerHTML = ic(icoName, 18); el.style.color = volume<=0.01 ? "var(--accent)" : "#fff"; }
+  });
+  const dChip = document.getElementById("dVolChip");
+  if(dChip) dChip.innerHTML = `${ic(icoName, 15)}<span>${pct}%</span>`;
+  const sPill = document.getElementById("sVolPill");
+  if(sPill){
+    sPill.innerHTML = `${ic(icoName, 16)}<span>${pct}%</span>`;
+    sPill.classList.toggle("active", streamVolOpen);
+  }
+}
+
+function toggleDeckVol(){
+  deckVolOpen = !deckVolOpen;
+  const r = document.getElementById("deckVolRow");
+  if(r) r.classList.toggle("hidden", !deckVolOpen);
+}
+function toggleStreamVol(){
+  streamVolOpen = !streamVolOpen;
+  const r = document.getElementById("streamVolRow");
+  if(r) r.classList.toggle("hidden", !streamVolOpen);
+  applyVolumeUI();
+}
+function setStreamLyricsMode(on){
+  streamLyricsMode = !!on;
+  document.getElementById("sTabCover").classList.toggle("active", !streamLyricsMode);
+  document.getElementById("sTabLyrics").classList.toggle("active", streamLyricsMode);
+  document.getElementById("sArtBox").classList.toggle("hidden", streamLyricsMode);
+  document.getElementById("sLyricsBox").classList.toggle("hidden", !streamLyricsMode);
+  document.getElementById("sLyricsPill").classList.toggle("active", streamLyricsMode);
+  if(streamLyricsMode && curItem){
+    if(!lyricsData || (!lyricsData.lines.length && !lyricsData.plain && !lyricsData.loading)){
+      fetchLyrics(curItem.id, true);
+    } else renderStreamLyrics();
+  }
+}
+function renderStreamLyrics(){
+  const box = document.getElementById("sLyricsBox");
+  if(!box) return;
+  if(lyricsData.loading){ box.innerHTML = `<div class="muted" style="margin:auto">${esc(t("lyrics_loading"))}</div>`; return; }
+  if(lyricsData.lines && lyricsData.lines.length){
+    box.innerHTML = lyricsData.lines.map(l=>`<div class="lyric-line" onclick="audioEl.currentTime=${(l.time_ms||0)/1000}">${esc(l.text||"♪")}</div>`).join("");
+  } else if(lyricsData.plain){
+    box.innerHTML = `<div style="white-space:pre-wrap;line-height:1.65;color:#e0e0ec;font-size:14px">${esc(lyricsData.plain)}</div>`;
+  } else {
+    box.innerHTML = `<div class="muted" style="margin:auto">${esc(t("lyrics_not_found"))}</div>`;
+  }
+}
+async function toggleCurrentFavorite(){
+  if(!curItem) return;
+  curItem.favorite = !curItem.favorite;
+  playerQueue = playerQueue.map(x=>x.id===curItem.id ? {...x, favorite:curItem.favorite} : x);
+  updatePlayerUI();
+  await api("/api/library/favorite",{id:curItem.id});
+  loadLibrary();
+}
+function openPlayerPlaylistMenu(e){
+  if(!curItem) return;
+  const rows = [
+    ...(S.playlists||[]).map(pl=>{
+      const has = (pl.item_ids||[]).includes(curItem.id);
+      return {icon:has?"check":"pl_add", lbl:pl.name, fn:async()=>{ await api("/api/playlists",{action:"toggle",id:pl.id,item_id:curItem.id}); loadLibrary(); }};
+    }),
+    {sep:true},
+    {icon:"add", lbl:cleanLbl(t("pl_new")), fn:()=>openNewPlaylistModal(curItem.id)},
+  ];
+  showCtxMenu(e, rows);
+}
+function openPlayerMoreMenu(e){
+  if(!curItem) return;
+  showCtxMenu(e, [
+    {icon:"lyrics", lbl:t("lyrics_btn"), fn:()=>toggleDrawer("lyrics")},
+    {icon:"eq", lbl:t("eq_title"), fn:()=>toggleDrawer("eq")},
+    {icon:"moon", lbl:t("sleep_timer"), fn:(ev)=>openSleepMenu(ev)},
+    {icon:S.settings.autonext!==false?"check":"next", lbl:t("player_autonext"), fn:()=>toggleAutoNext()},
+    {sep:true},
+    {icon:"folder", lbl:t("show_in_folder"), fn:()=>revealCurrentItem()},
+    {icon:"open_ext", lbl:t("open_ext"), fn:()=>openCurrentExternal()},
+  ]);
 }
 
 function toggleShuffle(){ S.settings.shuffle = !S.settings.shuffle; api("/api/settings",{shuffle:S.settings.shuffle}); updatePlayerUI(); }
@@ -2150,11 +2639,23 @@ function openCurrentExternal(){ if(curItem) api("/api/library/open_ext",{id:curI
 
 function extractAmbientGlow(imgUrl){
   const art = document.getElementById("pArtBox");
+  const deck = document.getElementById("deckBottomPanel");
   const acc = S && S.theme ? S.theme.accent : "#e5383b";
   const acc2 = S && S.theme ? (S.theme.accent2 || acc) : "#8b5cf6";
   if(window.SaveNookFX){
     SaveNookFX.extractCoverPalette(imgUrl, acc, acc2, pal=>{
       if(art) art.style.boxShadow = `0 24px 64px rgba(${pal.c1},.46)`;
+      const useCoverDeck = S && S.settings && (S.settings.player_bg_style==="flow" || S.settings.player_bg_style==="static") && pal.c1 !== "10,10,16";
+      if(deck){
+        if(useCoverDeck){
+          deck.style.setProperty("--deck-top", `rgba(${pal.c1},0.92)`);
+          deck.style.setProperty("--deck-bot", `rgba(${pal.c2},0.82)`);
+        } else {
+          deck.style.removeProperty("--deck-top");
+          deck.style.removeProperty("--deck-bot");
+        }
+      }
+      SaveNookFX.requestRedraw();
     });
   }
 }
@@ -2165,6 +2666,10 @@ function updatePlayerUI(){
   const playing = isActivePlaying();
   const thumbUrl = curItem.has_thumb ? `/thumb/${curItem.id}?v=${thumbNonce}` : "";
   const sub = [curItem.channel, curItem.ext, curItem.resolution].filter(Boolean).join(" · ");
+  const techMeta = [curItem.ext, curItem.resolution, curItem.size ? fmtSize(curItem.size) : ""].filter(Boolean).join(" · ");
+  const rep = S.settings.repeat_mode || "off";
+  const repIc = rep==="one" ? "repeat_one" : "repeat";
+  const slOn = sleepTimerEnd>0 || sleepEndTrack;
 
   document.getElementById("miniArt").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",20)}</span>`;
   document.getElementById("miniTitle").textContent = curItem.title;
@@ -2183,17 +2688,86 @@ function updatePlayerUI(){
   document.getElementById("pArtBox").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",72)}</span>`;
   document.getElementById("pPlayBtn").innerHTML = ic(playing ? "pause" : "play", 32);
   document.getElementById("pShuffleBtn").classList.toggle("active", !!S.settings.shuffle);
-  const rep = S.settings.repeat_mode || "off";
   document.getElementById("pRepeatBtn").classList.toggle("active", rep!=="off");
-  document.getElementById("pRepeatBtn").innerHTML = ic(rep==="one" ? "repeat_one" : "repeat", 20);
+  document.getElementById("pRepeatBtn").innerHTML = ic(repIc, 20);
   document.getElementById("pSpeedBtn").textContent = playbackSpeed===1 ? "1x" : `${playbackSpeed}x`;
   document.getElementById("pAutoNextBtn").classList.toggle("active", S.settings.autonext!==false);
-  document.getElementById("pSleepBtn").classList.toggle("active", sleepTimerEnd>0 || sleepEndTrack);
+  document.getElementById("pSleepBtn").classList.toggle("active", slOn);
 
-  if(!isVid) extractAmbientGlow(thumbUrl);
+  // Sync Layout 1: DECK
+  const qIdx = Math.max(0, playerQueue.findIndex(x=>x.id===curItem.id)) + 1;
+  const qTot = Math.max(1, playerQueue.length);
+  document.getElementById("dArtBox").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",68)}</span>`;
+  document.getElementById("dTitle").textContent = curItem.title;
+  document.getElementById("dArtist").textContent = curItem.channel || "";
+  document.getElementById("dMeta").textContent = techMeta;
+  document.getElementById("dPlayBtn").innerHTML = ic(playing ? "pause" : "play", 36);
+  const dFav = document.getElementById("dFavBtn");
+  dFav.innerHTML = ic(curItem.favorite ? "heart" : "heart_off", 22);
+  dFav.style.color = curItem.favorite ? "var(--accent)" : "#fff";
+  document.getElementById("dSleepBtn").classList.toggle("active", slOn);
+  const dShuf = document.getElementById("dShuffleBtn");
+  dShuf.style.opacity = S.settings.shuffle ? "1" : "0.45";
+  const dRep = document.getElementById("dRepeatBtn");
+  dRep.innerHTML = ic(repIc, 24);
+  dRep.style.opacity = rep!=="off" ? "1" : "0.45";
+  document.getElementById("dSpeedBtn").textContent = `x${playbackSpeed.toFixed(2)}`;
+  document.getElementById("dQueuePos").textContent = `${qIdx}/${qTot}`;
+
+  // Sync Layout 2: STREAM
+  document.getElementById("sArtBox").innerHTML = thumbUrl ? `<img src="${thumbUrl}">` : `<span style="color:var(--accent)">${ic("music",72)}</span>`;
+  document.getElementById("sTitle").textContent = curItem.title;
+  document.getElementById("sArtist").textContent = curItem.channel || "";
+  document.getElementById("sPlayBtn").innerHTML = ic(playing ? "pause" : "play", 34);
+  document.getElementById("sShuffleBtn").classList.toggle("active", !!S.settings.shuffle);
+  document.getElementById("sRepeatBtn").classList.toggle("active", rep!=="off");
+  document.getElementById("sRepeatBtn").innerHTML = ic(repIc, 22);
+  const sFav = document.getElementById("sFavPill");
+  sFav.innerHTML = `${ic(curItem.favorite?"heart":"heart_off", 16)}<span>${esc(t("fav_toggle"))}</span>`;
+  sFav.classList.toggle("active", !!curItem.favorite);
+  document.getElementById("sLyricsPill").innerHTML = `${ic("lyrics",16)}<span>${esc(t("lyrics_btn"))}</span>`;
+  document.getElementById("sLyricsPill").classList.toggle("active", streamLyricsMode);
+  document.getElementById("sEqPill").innerHTML = `${ic("eq",16)}<span>${esc(t("eq_title"))}</span>`;
+  const sSl = document.getElementById("sSleepPill");
+  sSl.innerHTML = `${ic("moon",16)}<span>${esc(t("sleep_timer"))}</span>`;
+  sSl.classList.toggle("active", slOn);
+  const sSp = document.getElementById("sSpeedPill");
+  sSp.innerHTML = `<span>${playbackSpeed===1 ? "1x" : `${playbackSpeed}x`}</span>`;
+  sSp.classList.toggle("active", playbackSpeed!==1);
+  document.getElementById("sPlPill").innerHTML = `${ic("pl_add",16)}<span>${esc(t("pl_add_to"))}</span>`;
+  const nextIt = playerQueue.length > 1 ? playerQueue[qIdx % playerQueue.length] : null;
+  document.getElementById("sUpNextTxt").textContent = nextIt ? `${t("up_next_label")}: ${nextIt.title}` : `${t("player_playlist")} (${qTot})`;
+
+  // Sync Layout 3: IMMERSIVE ART
+  const immImg = document.getElementById("immBgImg");
+  if(thumbUrl){ immImg.src = thumbUrl; immImg.classList.remove("hidden"); }
+  else { immImg.removeAttribute("src"); immImg.classList.add("hidden"); }
+  document.getElementById("immBgFlow").style.opacity = S.settings.player_bg_style==="flow" ? (thumbUrl ? "0.6" : "1") : (thumbUrl ? "0" : "0.75");
+  document.getElementById("iTitle").textContent = curItem.title;
+  const iArt = document.getElementById("iArtist");
+  iArt.textContent = curItem.channel || "";
+  iArt.classList.toggle("hidden", !curItem.channel);
+  const iMeta = document.getElementById("iMeta");
+  iMeta.innerHTML = `${ic("eq",13)}<span>${esc(techMeta)}</span>`;
+  iMeta.classList.toggle("hidden", !techMeta);
+  document.getElementById("iPlayBtn").innerHTML = ic(playing ? "pause" : "play", 34);
+  const iFav = document.getElementById("iFavBtn");
+  iFav.innerHTML = ic(curItem.favorite ? "heart" : "heart_off", 22);
+  iFav.style.color = curItem.favorite ? "var(--accent)" : "#fff";
+  document.getElementById("iShuffleBtn").classList.toggle("active", !!S.settings.shuffle);
+  document.getElementById("iRepeatBtn").classList.toggle("active", rep!=="off");
+  document.getElementById("iRepeatBtn").innerHTML = ic(repIc, 18);
+  const iSp = document.getElementById("iSpeedBtn");
+  iSp.textContent = playbackSpeed===1 ? "1x" : `${playbackSpeed}x`;
+  iSp.style.color = playbackSpeed!==1 ? "var(--accent)" : "#fff";
+
+  // Extract cover colors for BOTH audio & video so active video cards in Library get matching colors!
+  extractAmbientGlow(thumbUrl);
   applyCustomizationClasses();
+  applyVolumeUI();
   updateSeekUI();
   if(activeDrawer==="queue") renderDrawer();
+  if(streamLyricsMode) renderStreamLyrics();
 }
 
 function updateSeekUI(){
@@ -2202,13 +2776,15 @@ function updateSeekUI(){
   const dur = getActiveDuration();
   const val = dur>0 ? Math.min(1000, Math.round(pos/dur*1000)) : 0;
   const pct = val / 10;
-  document.getElementById("miniCur").textContent = fmtTime(pos);
-  document.getElementById("miniDur").textContent = fmtTime(dur);
-  const ms = document.getElementById("miniSeek"), ps = document.getElementById("pSeek");
-  ms.value = val; ps.value = val;
-  setRangeFill(ms, pct); setRangeFill(ps, pct);
-  document.getElementById("pCur").textContent = fmtTime(pos);
-  document.getElementById("pDur").textContent = fmtTime(dur);
+  const sPos = fmtTime(pos), sDur = fmtTime(dur);
+  ["miniCur","pCur","dCur","sCur"].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent = sPos; });
+  ["miniDur","pDur","dDur","sDur"].forEach(id=>{ const el=document.getElementById(id); if(el) el.textContent = sDur; });
+  const ib = document.getElementById("iTimeBadge");
+  if(ib) ib.textContent = `${sPos}  |  ${sDur}`;
+  ["miniSeek","pSeek","dSeek","sSeek","iSeek"].forEach(id=>{
+    const el = document.getElementById(id);
+    if(el){ el.value = val; setRangeFill(el, pct); }
+  });
 }
 
 function saveCurrentPosNow(listenSec=0){
@@ -2274,16 +2850,19 @@ function setupMediaListeners(){
           }
         }
       }
-      // Highlight synced lyric line
-      if(activeDrawer==="lyrics" && lyricsData.lines && lyricsData.lines.length){
+      // Highlight synced lyric line (drawer OR Stream inline lyrics)
+      if((activeDrawer==="lyrics" || (fullPlayerOpen && streamLyricsMode && getActivePlayerLayout()==="stream")) && lyricsData.lines && lyricsData.lines.length){
         const ms = (audioEl.currentTime||0)*1000 + 200;
         let activeIdx = -1;
         for(let i=0;i<lyricsData.lines.length;i++) if(lyricsData.lines[i].time_ms <= ms) activeIdx = i;
-        document.querySelectorAll(".lyric-line").forEach((el,i)=>{
-          const on = i===activeIdx;
-          if(on && !el.classList.contains("active")) el.scrollIntoView({block:"center",behavior:"smooth"});
-          el.classList.toggle("active", on);
-        });
+        const container = activeDrawer==="lyrics" ? document.getElementById("drawerBody") : document.getElementById("sLyricsBox");
+        if(container){
+          container.querySelectorAll(".lyric-line").forEach((el,i)=>{
+            const on = i===activeIdx;
+            if(on && !el.classList.contains("active")) el.scrollIntoView({block:"center",behavior:"smooth"});
+            el.classList.toggle("active", on);
+          });
+        }
       }
     }
   }, 250);
@@ -2308,9 +2887,11 @@ function closeDrawer(){
 async function fetchLyrics(id, force){
   lyricsData = {loading:true, lines:[], plain:""};
   if(activeDrawer==="lyrics") renderDrawer();
+  if(streamLyricsMode) renderStreamLyrics();
   const r = await api(`/api/lyrics?id=${id}&force=${force?1:0}`);
   lyricsData = r || {lines:[], plain:""};
   if(activeDrawer==="lyrics") renderDrawer();
+  if(streamLyricsMode) renderStreamLyrics();
 }
 function renderDrawer(){
   const title = document.getElementById("drawerTitle");
@@ -2423,12 +3004,19 @@ function openStudio(show){
   const ov = document.getElementById("studioOverlay");
   if(ov) ov.classList.toggle("open", studioOpen);
   if(studioOpen) renderStudio();
+  else if(window.SaveNookFX) SaveNookFX.requestRedraw();
 }
 
 function toggleStudioPreviewPlay(){
-  if(window.SaveNookFX) SaveNookFX.toggleStudioPlaying();
+  const on = window.SaveNookFX ? SaveNookFX.toggleStudioPlaying() : true;
   const btn = document.getElementById("studioPrevPlayBtn");
-  if(btn) btn.innerHTML = ic(SaveNookFX.getStudioPlaying() ? "pause" : "play", 15);
+  if(btn) btn.innerHTML = ic(on ? "pause" : "play", 14);
+  const lbl = document.getElementById("studioPrevPlayLbl");
+  if(lbl) lbl.textContent = t(on ? "studio_playing" : "studio_paused");
+  const tIc = document.getElementById("studioTrackPlayIc");
+  if(tIc) tIc.innerHTML = ic(on ? "pause" : "play", 15);
+  const mIc = document.getElementById("studioMiniPlayIc");
+  if(mIc) mIc.innerHTML = ic(on ? "pause" : "play", 14);
 }
 
 function renderStudio(){
@@ -2438,6 +3026,7 @@ function renderStudio(){
   const atStyle = s.active_track_style || "border";
   const mpStyle = s.mini_player_style || "default";
   const pbgStyle = s.player_bg_style || "flow";
+  const pLayout = s.player_layout || "classic";
   const fm = s.flow_motion || "playing";
   const skStyle = s.seekbar_style || "sleek";
   const mskStyle = s.mini_seekbar_style || "sleek";
@@ -2454,6 +3043,13 @@ function renderStudio(){
     return `background:radial-gradient(circle at var(--fx1) var(--fy1),rgba(var(--cov-c1),.92),transparent 65%),radial-gradient(circle at var(--fx2) var(--fy2),rgba(var(--cov-c2),.82),transparent 65%),rgb(var(--cov-c3))`;
   };
 
+  const layoutThumbFor = (k) => {
+    if(k==="classic") return `<div class="playout-thumb classic"><div style="width:16px;height:16px;border-radius:4px;background:rgba(255,255,255,.24)"></div><div style="width:60%;height:3px;border-radius:9px;background:var(--accent)"></div></div>`;
+    if(k==="deck") return `<div class="playout-thumb deck"><div style="width:52%;height:15px;margin:5px auto 0;border-radius:3px;background:rgba(255,255,255,.20)"></div><div style="height:15px;background:var(--accent);display:flex;align-items:center;justify-content:center"><div style="width:9px;height:9px;border-radius:50%;border:1.5px solid #fff"></div></div></div>`;
+    if(k==="stream") return `<div class="playout-thumb stream"><div style="width:100%;height:16px;border-radius:3px;background:rgba(255,255,255,.20)"></div><div style="display:flex;align-items:center;justify-content:center;gap:6px"><div style="width:10px;height:10px;border-radius:50%;background:#fff"></div></div></div>`;
+    return `<div class="playout-thumb immersive"><div style="margin:4px 5px;width:54%;height:6px;border-radius:2px;background:rgba(0,0,0,.8)"></div><div style="width:12px;height:12px;border-radius:50%;background:rgba(0,0,0,.72);margin:0 auto"></div><div style="height:9px;background:#000"></div></div>`;
+  };
+
   document.getElementById("studioContent").innerHTML = `
     <!-- Pinned Live Interactive Preview -->
     <div class="studio-preview-box">
@@ -2463,7 +3059,7 @@ function renderStudio(){
           <span class="card-title">${esc(t("studio_preview"))}</span>
           <button class="chip" style="height:28px;padding:0 10px;font-size:11.5px" onclick="toggleStudioPreviewPlay()">
             <span id="studioPrevPlayBtn">${ic(prevPlay?"pause":"play",14)}</span>
-            <span>${esc(t(fm==="playing"?"flow_playing":(fm==="always"?"flow_always":"flow_off")))}</span>
+            <span id="studioPrevPlayLbl">${esc(t(prevPlay?"studio_playing":"studio_paused"))}</span>
           </button>
         </div>
 
@@ -2476,22 +3072,33 @@ function renderStudio(){
             <div class="track-title">${esc(curTitle)}</div>
             <div class="track-sub">${esc(curArtist)}</div>
           </div>
-          <div class="play-sq" style="width:30px;height:30px">${ic(prevPlay?"pause":"play",15)}</div>
+          <div class="play-sq" id="studioTrackPlayIc" style="width:30px;height:30px">${ic(prevPlay?"pause":"play",15)}</div>
         </div>
 
-        <!-- Mini-player + seekbar preview -->
+        <!-- Mini-player + mini_seekbar_style preview -->
         <div class="mini-player visible mp-${mpStyle} ${mpFilled?"mp-filled":""}" style="border-radius:12px;border:1px solid var(--border);padding:8px 11px">
           <div class="mini-top" style="gap:9px">
             <div class="mini-art" style="width:32px;height:32px">${curThumb ? `<img src="${curThumb}">` : ic("music",16)}</div>
             <div class="grow" style="min-width:0">
               <div style="font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(curTitle)}</div>
-              <div class="muted" style="font-size:10.5px">${esc(t("seek_"+skStyle))}</div>
+              <div class="muted" style="font-size:10.5px">${esc(t("mini_seekbar_label"))}: ${esc(t("seek_"+mskStyle))}</div>
             </div>
-            <div class="mini-play" style="width:28px;height:28px">${ic(prevPlay?"pause":"play",14)}</div>
+            <div class="mini-play" id="studioMiniPlayIc" style="width:28px;height:28px">${ic(prevPlay?"pause":"play",14)}</div>
+          </div>
+          ${mskStyle==="sleek"
+            ? `<input type="range" class="sleek-range slim" min="0" max="100" value="42" style="--val:42%;pointer-events:none">`
+            : `<canvas id="studioMiniSeekCv" class="seek-canvas slim" style="pointer-events:none"></canvas>`}
+        </div>
+
+        <!-- Full-player seekbar_style live preview -->
+        <div style="background:color-mix(in srgb,var(--card) 75%,transparent);border:1px solid var(--border);border-radius:11px;padding:7px 11px;display:flex;flex-direction:column;gap:4px">
+          <div class="row-between" style="font-size:11px">
+            <span class="muted">${esc(t("seekbar_label"))}: ${esc(t("seek_"+skStyle))}</span>
+            <span class="muted">${esc(t("playout_"+pLayout))}</span>
           </div>
           ${skStyle==="sleek"
-            ? `<input type="range" class="sleek-range slim" min="0" max="100" value="42" style="--val:42%;pointer-events:none">`
-            : `<canvas id="studioSeekCv" class="seek-canvas slim" style="pointer-events:none"></canvas>`}
+            ? `<input type="range" class="sleek-range" min="0" max="100" value="56" style="--val:56%;pointer-events:none">`
+            : `<canvas id="studioFullSeekCv" class="seek-canvas" style="height:30px;pointer-events:none"></canvas>`}
         </div>
       </div>
     </div>
@@ -2548,7 +3155,20 @@ function renderStudio(){
       </div>
     </div>
 
-    <!-- 5. Full-Screen Player Background & Cover Flow Motion -->
+    <!-- 5. Full-Screen Audio Player Layout (4 Skins!) -->
+    <div class="card">
+      <div class="card-title">${esc(t("player_layout_label"))}</div>
+      <div class="style-grid">
+        ${[["classic","playout_classic"],["deck","playout_deck"],["stream","playout_stream"],["immersive","playout_immersive"]].map(([k,tk])=>`
+          <button class="style-card ${pLayout===k?"active":""}" onclick="setSetting({player_layout:'${k}'})">
+            ${layoutThumbFor(k)}
+            <span style="font-size:12px;font-weight:600">${esc(t(tk))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 6. Full-Screen Player Background & Cover Flow Motion -->
     <div class="card">
       <div class="card-title">${esc(t("player_bg_label"))}</div>
       <div class="row">
@@ -2565,7 +3185,7 @@ function renderStudio(){
       </div>
     </div>
 
-    <!-- 6. Seekbar Styles (Full Player & Mini-Player independently!) -->
+    <!-- 7. Seekbar Styles (Full Player & Mini-Player independently!) -->
     <div class="card">
       <div class="card-title">${esc(t("seekbar_label"))}</div>
       <div class="row">
@@ -2582,7 +3202,7 @@ function renderStudio(){
       </div>
     </div>
 
-    <!-- 7. App Icon & Battery Saver -->
+    <!-- 8. App Icon & Battery Saver -->
     <div class="card">
       <div class="card-title">${esc(t("icon_label"))}</div>
       <div class="icon-grid">
@@ -2596,6 +3216,9 @@ function renderStudio(){
       ${swRow(t("reduced_motion_opt"), !!s.reduced_motion, "setSetting({reduced_motion:!S.settings.reduced_motion})")}
     </div>
   `;
+  if(window.SaveNookFX){
+    requestAnimationFrame(()=>{ SaveNookFX.paintStaticThemeCanvases(); SaveNookFX.requestRedraw(); });
+  }
 }
 
 function swRow(label, on, onclickJs){
@@ -2755,12 +3378,14 @@ async function setSetting(patch){
   STR = S.strings;
   applyTheme(S.theme);
   applyCustomizationClasses();
+  applyVolumeUI();
   renderStaticText();
   renderDownloadOptions();
   renderSettings();
   if(studioOpen) renderStudio();
   renderLibItems();
   updatePlayerUI();
+  if(window.SaveNookFX) SaveNookFX.requestRedraw();
 }
 async function toggleWifiServer(){
   S.wifi = await api("/api/wifi/toggle",{});
@@ -2899,7 +3524,7 @@ function showCtxMenu(e, items){
     const b = document.createElement("button");
     b.className = "ctx-item" + (it.danger?" danger":"");
     b.innerHTML = `${it.icon ? `<span style="display:inline-flex;color:${it.danger?"var(--err)":"var(--muted)"}">${ic(it.icon,16)}</span>` : ""}<span>${esc(it.lbl)}</span>`;
-    b.onclick = ()=>{ hideCtxMenu(); it.fn(); };
+    b.onclick = (ev)=>{ ev.stopPropagation(); hideCtxMenu(); it.fn(ev); };
     m.appendChild(b);
   });
   m.classList.add("open");

@@ -24,8 +24,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipFile
 
 data class DownloadParams(
     val urls: List<String>,
@@ -143,14 +146,23 @@ object DownloadManager {
                 val ver = readYtDlpVersion()
                 _state.update { it.copy(engineReady = true, ytdlpVersion = ver) }
 
-                // Warm up persistent Python worker in background so first link is instant
-                launch { YtDlpWorker.warmup(app) }
-
                 val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
                 val lastCheck = prefs.getLong("last_ytdlp_update", 0L)
                 val now = System.currentTimeMillis()
-                if (lastCheck == 0L || now - lastCheck > 24L * 3600_000L) {
-                    launch { performYtDlpUpdate(silentIfCurrent = lastCheck != 0L) }
+                val needsFirstUpdate = lastCheck == 0L
+                val needsPeriodicUpdate = now - lastCheck > 24L * 3600_000L
+
+                if (needsFirstUpdate) {
+                    // Run first-launch yt-dlp update BEFORE warming worker to avoid file deletion race!
+                    launch {
+                        performYtDlpUpdate(silentIfCurrent = false)
+                        YtDlpWorker.warmup(app)
+                    }
+                } else {
+                    launch { YtDlpWorker.warmup(app) }
+                    if (needsPeriodicUpdate) {
+                        launch { performYtDlpUpdate(silentIfCurrent = true) }
+                    }
                 }
             } catch (e: Exception) {
                 _state.update {
@@ -195,31 +207,145 @@ object DownloadManager {
         }
     }
 
-    private fun performYtDlpUpdate(silentIfCurrent: Boolean) {
-        if (_state.value.downloading) return
+    @Volatile
+    private var ytDlpUpdatedThisSession: Boolean = false
+
+    private fun performYtDlpUpdate(silentIfCurrent: Boolean, allowDuringDownload: Boolean = false): Boolean {
+        if (_state.value.downloading && !allowDuringDownload) return false
         _state.update { it.copy(updatingYtDlp = true, updateStatusKey = "upd_checking") }
+        // Stop warm worker so yt-dlp directory replacement never races with an open file handle
+        YtDlpWorker.stop()
         try {
-            val status = YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
+            // Strategy 1: Try library updater first, then fall back to direct github.com download (no api.github.com 60/hr IP limit!)
+            val libRes = runCatching {
+                YoutubeDL.getInstance().updateYoutubeDL(app, YoutubeDL.UpdateChannel.STABLE)
+            }
             val prefs = app.getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
-            prefs.edit().putLong("last_ytdlp_update", System.currentTimeMillis()).apply()
-            val ver = readYtDlpVersion()
-            if (status == YoutubeDL.UpdateStatus.DONE) {
+            if (libRes.isSuccess) {
+                val status = libRes.getOrNull()
+                prefs.edit().putLong("last_ytdlp_update", System.currentTimeMillis()).apply()
+                val ver = readYtDlpVersion()
+                ytDlpUpdatedThisSession = true
+                if (status == YoutubeDL.UpdateStatus.DONE) {
+                    synchronized(prefetchedWarmUrls) { prefetchedWarmUrls.clear() }
+                }
+                YtDlpWorker.restart(app)
+                val key = when (status) {
+                    YoutubeDL.UpdateStatus.DONE -> "upd_ready"
+                    YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> if (silentIfCurrent) "upd_btn" else "upd_latest"
+                    else -> "upd_btn"
+                }
+                _state.update { it.copy(updatingYtDlp = false, ytdlpVersion = ver, updateStatusKey = key) }
+                return true
+            }
+
+            // Strategy 2: Direct release asset download bypassing api.github.com rate limit & 5s library timeout
+            val directVer = directUpdateYtDlpFallback()
+            if (!directVer.isNullOrBlank()) {
+                prefs.edit().putLong("last_ytdlp_update", System.currentTimeMillis()).apply()
+                ytDlpUpdatedThisSession = true
                 synchronized(prefetchedWarmUrls) { prefetchedWarmUrls.clear() }
                 YtDlpWorker.restart(app)
+                _state.update { it.copy(updatingYtDlp = false, ytdlpVersion = directVer, updateStatusKey = "upd_ready") }
+                return true
             }
-            val key = when (status) {
-                YoutubeDL.UpdateStatus.DONE -> "upd_ready"
-                YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE -> if (silentIfCurrent) "upd_btn" else "upd_latest"
-                else -> "upd_btn"
-            }
-            _state.update { it.copy(updatingYtDlp = false, ytdlpVersion = ver, updateStatusKey = key) }
-        } catch (_: Exception) {
+
+            YtDlpWorker.restart(app)
             _state.update {
                 it.copy(
                     updatingYtDlp = false,
                     updateStatusKey = if (silentIfCurrent) "upd_btn" else "upd_fail",
                 )
             }
+            return false
+        } catch (_: Exception) {
+            YtDlpWorker.restart(app)
+            _state.update {
+                it.copy(
+                    updatingYtDlp = false,
+                    updateStatusKey = if (silentIfCurrent) "upd_btn" else "upd_fail",
+                )
+            }
+            return false
+        }
+    }
+
+    /**
+     * Direct yt-dlp binary updater via github.com/releases/latest/download/yt-dlp.
+     * Bypasses api.github.com 60 req/hr IP rate limit and 5s library socket timeout.
+     */
+    private fun directUpdateYtDlpFallback(): String? {
+        val tmpFile = File(app.cacheDir, "ytdlp_direct_${System.currentTimeMillis()}.tmp")
+        return try {
+            var currentUrl = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+            var conn: HttpURLConnection? = null
+            for (hop in 0..6) {
+                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "SaveNook/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("Accept", "application/octet-stream")
+                }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location")
+                    c.disconnect()
+                    if (loc.isNullOrBlank()) return null
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                } else {
+                    conn = c
+                    break
+                }
+            }
+            val activeConn = conn ?: return null
+            try {
+                if (activeConn.responseCode !in 200..299) return null
+                val hdrLen = activeConn.contentLengthLong.takeIf { it > 0L } ?: 0L
+                activeConn.inputStream.buffered(32 * 1024).use { ins ->
+                    tmpFile.outputStream().buffered(32 * 1024).use { out ->
+                        ins.copyTo(out, 32 * 1024)
+                    }
+                }
+                val sz = tmpFile.length()
+                if (sz < 500_000L || (hdrLen > 0L && sz != hdrLen)) return null
+            } finally {
+                activeConn.disconnect()
+            }
+
+            // Verify valid Python zipapp (starts with #!/... or PK\x03\x04) & extract __version__
+            val extractedVer = runCatching {
+                ZipFile(tmpFile).use { zf ->
+                    val entry = zf.getEntry("yt_dlp/version.py") ?: return@use null
+                    val txt = zf.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    Regex("""__version__\s*=\s*['"]([^'"]+)['"]""").find(txt)?.groupValues?.getOrNull(1)
+                }
+            }.getOrNull() ?: return null
+
+            val targetDir = File(app.noBackupFilesDir, "youtubedl-android/yt-dlp").apply { mkdirs() }
+            val targetBin = File(targetDir, "yt-dlp")
+            val stageBin = File(targetDir, "yt-dlp.new")
+            tmpFile.copyTo(stageBin, overwrite = true)
+            stageBin.setExecutable(true, false)
+            if (targetBin.exists()) targetBin.delete()
+            if (!stageBin.renameTo(targetBin)) {
+                stageBin.copyTo(targetBin, overwrite = true)
+                stageBin.delete()
+            }
+            targetBin.setExecutable(true, false)
+
+            // Sync version keys with youtubedl-android's SharedPreferences
+            runCatching {
+                val helperCls = Class.forName("com.yausername.youtubedl_common.SharedPrefsHelper")
+                val upd = helperCls.getMethod("update", Context::class.java, String::class.java, String::class.java)
+                upd.invoke(null, app, "dlpVersion", extractedVer)
+                upd.invoke(null, app, "dlpVersionName", "yt-dlp $extractedVer")
+            }
+            extractedVer
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { tmpFile.delete() }
         }
     }
 
@@ -688,6 +814,30 @@ object DownloadManager {
                 onStage = onWorkerStage,
             )
             if (cancelRequested) throw YoutubeDL.CanceledException()
+        }
+
+        // If YouTube returned HTTP 403 and yt-dlp hasn't been updated yet this session, auto-update yt-dlp and retry seamlessly once!
+        if (!workerRes.ok &&
+            !ytDlpUpdatedThisSession &&
+            PlatformResolver.isYouTubeFamily(targetUrl) &&
+            (workerRes.error?.contains("403", ignoreCase = true) == true)
+        ) {
+            val updated = performYtDlpUpdate(silentIfCurrent = false, allowDuringDownload = true)
+            if (updated && !cancelRequested) {
+                runCatching { cacheDir().deleteRecursively() }
+                val wArgs3 = buildCommonDownloadArgs(targetUrl, outTemplate, params, isSpotify = false, fastYouTube = fastYt)
+                workerRes = YtDlpWorker.runDownload(
+                    app = app,
+                    url = targetUrl,
+                    argv = wArgs3,
+                    useCache = false,
+                    useQjs = !fastYt,
+                    allowPlaylistErrors = params.wholePlaylist,
+                    onProgress = onWorkerProgress,
+                    onStage = onWorkerStage,
+                )
+                if (cancelRequested) throw YoutubeDL.CanceledException()
+            }
         }
 
         if (!workerRes.ok) {

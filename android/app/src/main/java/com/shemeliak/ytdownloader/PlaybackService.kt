@@ -95,15 +95,27 @@ object AudioFxController {
 
 @OptIn(UnstableApi::class)
 private class LruArtworkBitmapLoader(context: Context) : BitmapLoader {
-    private val delegate = DataSourceBitmapLoader(context.applicationContext)
+    private val appCtx = context.applicationContext
+    private val delegate = DataSourceBitmapLoader(appCtx)
     private val cache = object : LruCache<String, Bitmap>(16) {}
 
     override fun supportsMimeType(mimeType: String): Boolean = delegate.supportsMimeType(mimeType)
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = delegate.decodeBitmap(data)
 
+    private fun cacheKey(uri: Uri): String {
+        val stamp = runCatching {
+            val seg = uri.lastPathSegment
+            if (!seg.isNullOrBlank()) {
+                val f = java.io.File(java.io.File(appCtx.filesDir, "thumbs"), seg)
+                if (f.exists()) f.lastModified() else 0L
+            } else 0L
+        }.getOrDefault(0L)
+        return "$uri#$stamp"
+    }
+
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
-        val key = uri.toString()
+        val key = cacheKey(uri)
         cache.get(key)?.takeIf { !it.isRecycled }?.let { cached ->
             return Futures.immediateFuture(cached)
         }

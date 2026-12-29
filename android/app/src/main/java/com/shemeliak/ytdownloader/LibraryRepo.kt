@@ -1701,6 +1701,7 @@ class LibraryRepo private constructor(private val context: Context) {
             File(context.cacheDir, "ytdlp-cache"),
             File(context.cacheDir, "prefetch"),
             File(context.filesDir, "lyrics"),
+            File(context.filesDir, "waveforms"),
             thumbsDir,
         )
         for (d in dirs) {
@@ -1714,6 +1715,7 @@ class LibraryRepo private constructor(private val context: Context) {
         runCatching { File(context.cacheDir, "ytdlp-cache").deleteRecursively() }
         runCatching { File(context.cacheDir, "prefetch").deleteRecursively() }
         runCatching { File(context.filesDir, "lyrics").deleteRecursively() }
+        runCatching { File(context.filesDir, "waveforms").deleteRecursively() }
     }
 
     fun removeItem(id: String, deleteFromDevice: Boolean) {

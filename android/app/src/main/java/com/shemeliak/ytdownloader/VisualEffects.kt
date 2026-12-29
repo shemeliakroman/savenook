@@ -83,8 +83,19 @@ data class ArtworkColors(
 )
 
 object ArtworkPaletteCache {
+    val NEUTRAL_DARK = ArtworkColors(
+        primary = Color(0xFF0A0A10),
+        secondary = Color(0xFF0A0A10),
+        deep = Color(0xFF0A0A10),
+    )
+
     private val cache = object : LinkedHashMap<String, ArtworkColors>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkColors>?): Boolean = size > 36
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtworkColors>?): Boolean = size > 48
+    }
+
+    fun peek(thumbPath: String?): ArtworkColors? {
+        if (thumbPath.isNullOrBlank()) return null
+        return synchronized(cache) { cache[thumbPath] }
     }
 
     fun fallback(accent: Color, secondary: Color = accent): ArtworkColors =
@@ -209,15 +220,19 @@ object WaveformRepo {
             synchronized(mem) { mem[item.id] = loaded }
             return loaded
         }
-        val computed = withContext(Dispatchers.IO) {
-            extractRealPeaks(context, item.uriString, BARS) ?: placeholder(item.id, BARS)
+        val realPeaks = withContext(Dispatchers.IO) {
+            extractRealPeaks(context, item.uriString, BARS)
         }
+        val computed = realPeaks ?: placeholder(item.id, BARS)
         synchronized(mem) { mem[item.id] = computed }
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val arr = JSONArray()
-                computed.forEach { arr.put(((it * 1000f).roundToInt()) / 1000.0) }
-                cacheFile.writeText(arr.toString(), Charsets.UTF_8)
+        // Only persist genuine decoded audio peaks to disk (never permanently lock fallback bars!)
+        if (realPeaks != null) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val arr = JSONArray()
+                    realPeaks.forEach { arr.put(((it * 1000f).roundToInt()) / 1000.0) }
+                    cacheFile.writeText(arr.toString(), Charsets.UTF_8)
+                }
             }
         }
         return computed
@@ -266,10 +281,9 @@ object WaveformRepo {
                 var count = 0
                 var packetsFed = 0
                 var tries = 0
-                while (tries < 14 && count < 2048) {
-                    tries++
-                    if (packetsFed < 4) {
-                        val inIdx = codec.dequeueInputBuffer(8_000L)
+                while (tries < 32 && count < 2048) {
+                    if (packetsFed < 6) {
+                        val inIdx = codec.dequeueInputBuffer(10_000L)
                         if (inIdx >= 0) {
                             val inBuf = codec.getInputBuffer(inIdx)
                             if (inBuf != null) {
@@ -285,23 +299,31 @@ object WaveformRepo {
                             }
                         }
                     }
-                    val outIdx = codec.dequeueOutputBuffer(info, 8_000L)
-                    if (outIdx >= 0) {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && info.size > 0) {
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            val sb = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            val n = sb.remaining()
-                            var k = 0
-                            while (k < n) {
-                                val v = sb.get(k).toDouble() / 32768.0
-                                sumSq += v * v
-                                count++
-                                k += 2
+                    val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
+                    when {
+                        outIdx >= 0 -> {
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && info.size > 0) {
+                                outBuf.position(info.offset)
+                                outBuf.limit(info.offset + info.size)
+                                val sb = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                val n = sb.remaining()
+                                var k = 0
+                                while (k < n) {
+                                    val v = sb.get(k).toDouble() / 32768.0
+                                    sumSq += v * v
+                                    count++
+                                    k += 2
+                                }
                             }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                            tries++
                         }
-                        codec.releaseOutputBuffer(outIdx, false)
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            // Normal on first frame of OPUS/FLAC/M4A hardware decoders; do not consume a retry!
+                        }
+                        else -> tries++
                     }
                 }
                 peaks[b] = if (count > 0) sqrt(sumSq / count).toFloat() else 0.04f
@@ -835,7 +857,7 @@ fun LibraryFastScrollbar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(26.dp)
+            .width(if (dragging) 24.dp else 18.dp)
             .alpha(barAlpha),
     ) {
         val trackH = with(density) { maxHeight.toPx().coerceAtLeast(1f) }

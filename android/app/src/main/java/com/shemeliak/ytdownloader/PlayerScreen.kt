@@ -308,6 +308,8 @@ fun PlayerScreen(
     onSetEqBand: (Int, Int) -> Unit = { _, _ -> },
     onSetBassBoost: (Int) -> Unit = {},
     onSelectAudioTrack: (Int) -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
+    onTogglePlaylist: (String) -> Unit = {},
 ) {
     val item = state.currentPlayerItem ?: return
     val context = LocalContext.current
@@ -377,12 +379,18 @@ fun PlayerScreen(
     val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx().coerceAtLeast(480f) }
 
     // Multi-color Artwork Palette + pause-aware living cover flow
-    var targetArtwork by remember { mutableStateOf(ArtworkPaletteCache.fallback(accent, palette.accentSecondary)) }
-    LaunchedEffect(item.id, item.thumbPath, accent, palette.accentSecondary) {
+    // v3.5.0 fix (#10): start from synchronous cache peek or neutral dark (#0A0A10) so opening player NEVER flashes bright red!
+    var targetArtwork by remember(item.id, item.thumbPath) {
+        mutableStateOf(
+            if (isAudio) ArtworkPaletteCache.peek(item.thumbPath) ?: ArtworkPaletteCache.NEUTRAL_DARK
+            else ArtworkPaletteCache.NEUTRAL_DARK
+        )
+    }
+    LaunchedEffect(item.id, item.thumbPath, isAudio, accent, palette.accentSecondary) {
         targetArtwork = if (isAudio) {
             ArtworkPaletteCache.extract(item.thumbPath, accent, palette.accentSecondary)
         } else {
-            ArtworkPaletteCache.fallback(accent, palette.accentSecondary)
+            ArtworkPaletteCache.NEUTRAL_DARK
         }
     }
     val glowPrimary by animateColorAsState(targetValue = targetArtwork.primary, animationSpec = tween(550), label = "artP")
@@ -391,6 +399,7 @@ fun PlayerScreen(
     val animArtwork = remember(glowPrimary, glowSecondary, glowDeep) {
         ArtworkColors(glowPrimary, glowSecondary, glowDeep)
     }
+    val activeAudioLayout = if (isAudio && !isInPipMode) state.playerLayout else "classic"
     val flowPhase = rememberFlowPhase(
         shouldAnimate = isAudio && state.playerBgStyle == "flow" && shouldRunFlow(state.flowMotion, state.isPlaying, state.reducedMotion),
         speedRadPerSec = 0.55f,
@@ -466,6 +475,34 @@ fun PlayerScreen(
             ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         }
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    val onVolumeScrub: (Float) -> Unit = { v ->
+        draggingVolume = true
+        volumeFraction = v
+        if (v > 0.01f) lastNonZeroVol = v
+        val idx = (v * maxVol).roundToInt().coerceIn(0, maxVol)
+        audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+    }
+    val onVolumeCommit: (Float) -> Unit = { v ->
+        draggingVolume = false
+        val idx = (v * maxVol).roundToInt().coerceIn(0, maxVol)
+        audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+        val actual = idx.toFloat() / maxVol.toFloat()
+        volumeFraction = actual
+        if (actual > 0.01f) lastNonZeroVol = actual
+    }
+    val onToggleMute: () -> Unit = {
+        if (volumeFraction > 0.01f) {
+            lastNonZeroVol = volumeFraction
+            volumeFraction = 0f
+            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        } else {
+            val target = lastNonZeroVol.coerceIn(0.15f, 1f)
+            val idx = (target * maxVol).roundToInt().coerceIn(1, maxVol)
+            audioMgr.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0)
+            volumeFraction = idx.toFloat() / maxVol.toFloat()
+        }
     }
 
     val swipeThresholdPx = with(density) { 68.dp.toPx() }
@@ -672,17 +709,43 @@ fun PlayerScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (activeAudioLayout == "immersive") {
+            ImmersiveAudioPlayerLayout(
+                item = item,
+                state = state,
+                palette = palette,
+                animArtwork = animArtwork,
+                flowPhase = flowPhase,
+                animSwipeX = animSwipeX,
+                currentFraction = currentFraction,
+                displayedPosSec = displayedPosSec,
+                totalSec = totalSec,
+                volumeFraction = volumeFraction,
+                onClose = onClose,
+                onTogglePlayPause = onTogglePlayPause,
+                onSeekScrub = { v -> draggingSeek = true; dragFraction = v },
+                onSeekCommit = { v -> draggingSeek = false; onSeekTo((v * totalMs).toLong()) },
+                onStepQueue = onStepQueue,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onSetSpeed = onSetSpeed,
+                onToggleAutoNext = onToggleAutoNext,
+                onToggleFavorite = onToggleFavorite,
+                onTogglePlaylist = onTogglePlaylist,
+                onOpenExternal = { onOpenExternal(item) },
+                onShare = { onShare(item) },
+                onOpenLyrics = { lyricsOpen = true; onLoadLyrics() },
+                onOpenEq = { eqOpen = true },
+                onOpenQueue = { playlistOpen = true },
+                onSetSleep = onSetSleep,
+                onSelectAudioTrack = onSelectAudioTrack,
+                onVolumeScrub = onVolumeScrub,
+                onVolumeCommit = onVolumeCommit,
+                onToggleMute = onToggleMute,
+            )
         } else {
-            // Customizable Full-Screen Audio Background (flow | static | theme | dark) + center tap play/pause
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(item.id) {
-                        detectTapGestures(
-                            onTap = { curOnTogglePlayPause() },
-                        )
-                    }
-            ) {
+            // Customizable Full-Screen Audio Background (flow | static | theme | dark)
+            Box(modifier = Modifier.fillMaxSize()) {
                 when (state.playerBgStyle) {
                     "dark" -> {
                         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A0E)))
@@ -739,59 +802,134 @@ fun PlayerScreen(
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .displayCutoutPadding()
-                        .navigationBarsPadding()
-                        .padding(top = 74.dp, bottom = 268.dp, start = 28.dp, end = 28.dp)
-                        .graphicsLayer {
-                            translationX = animSwipeX * 0.55f
-                            alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(236.dp)
-                            .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowPrimary, spotColor = glowPrimary)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF23232B)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                            AsyncImage(
-                                model = File(item.thumbPath),
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(78.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(22.dp))
-                    Text(
-                        text = item.title,
-                        color = Color.White,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                    if (item.channel.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = item.channel,
-                            color = Color(0xFFC8C8D4),
-                            fontSize = 14.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
+                when (activeAudioLayout) {
+                    "deck" -> {
+                        DeckAudioPlayerLayout(
+                            item = item,
+                            state = state,
+                            palette = palette,
+                            animArtwork = animArtwork,
+                            animSwipeX = animSwipeX,
+                            currentFraction = currentFraction,
+                            displayedPosSec = displayedPosSec,
+                            totalSec = totalSec,
+                            volumeFraction = volumeFraction,
+                            onClose = onClose,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeekScrub = { v -> draggingSeek = true; dragFraction = v },
+                            onSeekCommit = { v -> draggingSeek = false; onSeekTo((v * totalMs).toLong()) },
+                            onStepQueue = onStepQueue,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetSpeed = onSetSpeed,
+                            onToggleAutoNext = onToggleAutoNext,
+                            onToggleFavorite = onToggleFavorite,
+                            onTogglePlaylist = onTogglePlaylist,
+                            onOpenExternal = { onOpenExternal(item) },
+                            onShare = { onShare(item) },
+                            onOpenLyrics = { lyricsOpen = true; onLoadLyrics() },
+                            onOpenEq = { eqOpen = true },
+                            onOpenQueue = { playlistOpen = true },
+                            onSetSleep = onSetSleep,
+                            onSelectAudioTrack = onSelectAudioTrack,
+                            onVolumeScrub = onVolumeScrub,
+                            onVolumeCommit = onVolumeCommit,
+                            onToggleMute = onToggleMute,
                         )
+                    }
+                    "stream" -> {
+                        StreamAudioPlayerLayout(
+                            item = item,
+                            state = state,
+                            palette = palette,
+                            animSwipeX = animSwipeX,
+                            currentFraction = currentFraction,
+                            displayedPosSec = displayedPosSec,
+                            totalSec = totalSec,
+                            volumeFraction = volumeFraction,
+                            onClose = onClose,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onSeekTo = onSeekTo,
+                            onSeekScrub = { v -> draggingSeek = true; dragFraction = v },
+                            onSeekCommit = { v -> draggingSeek = false; onSeekTo((v * totalMs).toLong()) },
+                            onStepQueue = onStepQueue,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetSpeed = onSetSpeed,
+                            onToggleAutoNext = onToggleAutoNext,
+                            onToggleFavorite = onToggleFavorite,
+                            onTogglePlaylist = onTogglePlaylist,
+                            onOpenExternal = { onOpenExternal(item) },
+                            onShare = { onShare(item) },
+                            onLoadLyrics = onLoadLyrics,
+                            onOpenEq = { eqOpen = true },
+                            onOpenQueue = { playlistOpen = true },
+                            onSetSleep = onSetSleep,
+                            onSelectAudioTrack = onSelectAudioTrack,
+                            onVolumeScrub = onVolumeScrub,
+                            onVolumeCommit = onVolumeCommit,
+                            onToggleMute = onToggleMute,
+                        )
+                    }
+                    else -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(item.id) {
+                                    detectTapGestures(onTap = { curOnTogglePlayPause() })
+                                }
+                                .statusBarsPadding()
+                                .displayCutoutPadding()
+                                .navigationBarsPadding()
+                                .padding(top = 74.dp, bottom = 268.dp, start = 28.dp, end = 28.dp)
+                                .graphicsLayer {
+                                    translationX = animSwipeX * 0.55f
+                                    alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(236.dp)
+                                    .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowPrimary, spotColor = glowPrimary)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .background(Color(0xFF23232B)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (item.thumbPath != null && File(item.thumbPath).exists()) {
+                                    AsyncImage(
+                                        model = File(item.thumbPath),
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(78.dp))
+                                }
+                            }
+                            Spacer(Modifier.height(22.dp))
+                            Text(
+                                text = item.title,
+                                color = Color.White,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (item.channel.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = item.channel,
+                                    color = Color(0xFFC8C8D4),
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -819,9 +957,9 @@ fun PlayerScreen(
             }
         }
 
-        // HUD (always visible in audio mode; auto-hiding in video mode; hidden in PiP)
+        // HUD (shown in Classic audio layout or Video mode; hidden in PiP and custom Deck/Stream/Immersive audio skins)
         AnimatedVisibility(
-            visible = (isAudio || controlsVisible) && !isInPipMode,
+            visible = ((isAudio && activeAudioLayout == "classic") || (!isAudio && controlsVisible)) && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),

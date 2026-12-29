@@ -429,6 +429,17 @@ class DesktopController:
             pal = themes.get_theme(self.s.get("theme", "dark"))
             ico = self._resolve_icon_path()
             _set_win_titlebar_theme(self.core.APP_NAME, dark=(pal["mode"] == "dark"), ico_path=ico, window=self.window)
+            if self.s.get("theme", "dark") != old_theme and self.window is not None:
+                try:
+                    from webview.platforms import winforms
+                    from System.Drawing import ColorTranslator
+                    form = winforms.BrowserView.instances.get(self.window.uid)
+                    if form is not None and getattr(form, "browser", None) is not None:
+                        wv = getattr(form.browser, "webview", None)
+                        if wv is not None:
+                            wv.DefaultBackgroundColor = ColorTranslator.FromHtml(pal["bg"])
+                except Exception:
+                    pass
             if self._tray:
                 self._tray.update_icon(ico)
         if bool(self.s.get("tray_minimize", False)) != old_tray or self.s.get("lang", "auto") != old_lang:
@@ -1348,13 +1359,15 @@ class DesktopController:
 
         path = item.get("path") or ""
         bars = None
+        real_extracted = False
         if self.ffmpeg and path and os.path.exists(path):
             try:
+                # Sample full track up to 1 hour at 2 kHz mono (fast <1s, covers full mixes/podcasts!)
                 cmd = [
                     self.ffmpeg, "-v", "error", "-i", path, "-vn",
-                    "-t", "600", "-ac", "1", "-ar", "4000", "-f", "s16le", "pipe:1",
+                    "-t", "3600", "-ac", "1", "-ar", "2000", "-f", "s16le", "pipe:1",
                 ]
-                r = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=NO_WINDOW)
+                r = subprocess.run(cmd, capture_output=True, timeout=20, creationflags=NO_WINDOW)
                 raw = r.stdout
                 if r.returncode == 0 and len(raw) >= bins * 4:
                     samples = array.array("h")
@@ -1379,11 +1392,12 @@ class DesktopController:
                     mx = max(peaks) if peaks else 1.0
                     mx = max(mx, 0.02)
                     bars = [round(max(0.14, min(1.0, 0.14 + (min(1.0, p / mx) ** 0.68) * 0.86)), 3) for p in peaks]
+                    real_extracted = True
             except Exception:
                 bars = None
 
         if not bars:
-            # Deterministic smooth musical-envelope fallback
+            # Deterministic smooth musical-envelope fallback (kept in RAM only, never locked on disk!)
             h = int(hashlib.sha1(iid.encode("utf-8")).hexdigest()[:8], 16) or 1337
             bars = []
             for i in range(bins):
@@ -1394,10 +1408,11 @@ class DesktopController:
 
         with self._wave_lock:
             self._wave_mem[iid] = bars
-        try:
-            cache_file.write_text(json.dumps(bars), "utf-8")
-        except OSError:
-            pass
+        if real_extracted:
+            try:
+                cache_file.write_text(json.dumps(bars), "utf-8")
+            except OSError:
+                pass
         return bars
 
     # ------------------------------------------------------------ Library import helpers
