@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <b>SaveNook v3.0.0 — Clean Windows &amp; Android downloader for YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok &amp; 1000+ platforms — with a full-featured library, player &amp; Wi-Fi QR transfer.</b>
+  <b>SaveNook v3.5.0 — Modern Windows &amp; Android downloader &amp; media player for YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok &amp; 1000+ platforms — with 4 audio player skins, 17 animated &amp; static themes, real SoundCloud waveforms, synced lyrics, EQ &amp; QR Wi-Fi transfer.</b>
 </p>
 
 <p align="center">
@@ -27,27 +27,36 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.png" width="32%" alt="SaveNook download tab">
-  &nbsp;
-  <img src="docs/library.png" width="32%" alt="SaveNook library tab">
-  &nbsp;
-  <img src="docs/settings.png" width="30%" alt="SaveNook settings">
+  <img src="docs/screenshot.png" width="49%" alt="SaveNook Downloader">
+  <img src="docs/library.png" width="49%" alt="SaveNook Library &amp; Cover Flow">
+</p>
+<p align="center">
+  <img src="docs/settings.png" width="49%" alt="SaveNook Customization Studio">
+  <img src="docs/player.png" width="49%" alt="SaveNook Embedded Desktop Player">
+</p>
+<p align="center">
+  <img src="docs/mobile-skins.png" width="98%" alt="SaveNook Android Audio Player Skins — Deck, Stream, Art">
 </p>
 
-## ✨ Highlights in v3.0.0
+## ✨ Highlights in v3.5.0
 
 - 🌐 **Multi-platform downloads (1000+ services):** YouTube (up to 4K/8K), YouTube Music, **Spotify**, **Apple Music**, **Deezer**, SoundCloud, Bandcamp, Mixcloud, Audiomack, TikTok, Instagram, Twitch, X/Twitter, Reddit, Facebook, Vimeo, Bilibili, Pinterest, Dailymotion, Kick &amp; more.
-- 📲 **Android background downloads &amp; speed:** `ForegroundService` (`dataSync`) with WakeLock/WifiLock, live speed/ETA notification, Wi-Fi-only guard, persistent `yt-dlp` cache &amp; prefetching.
-- 🎬 **Built-in Player:**
-  - **Android:** `MediaSessionService` background audio + Bluetooth/Android Auto AVRCP (headphone auto-play blocked), Picture-in-Picture (PiP), gestures (double-tap `±10s`, hold `2x`, brightness/volume swipe), audio track picker, subtitles.
-  - **Windows:** edge-to-edge fullscreen player with auto-hiding controls, inline mini-player, system tray controls, Drag &amp; Drop (browser URLs via OLE `IDropTarget` + local files/`.url`), sleep/shutdown countdown after queue.
-  - **Both:** resume position with thumbnail progress bar, **optional Crossfade (Off / 2–5 s in Settings)**, **5-band Equalizer + Bass Boost**, **LRCLIB synced lyrics offline**, Shuffle, Repeat (Off / All / One), and Sleep timer.
-- 🎨 **Customization:** **7 themes** (`Classic Dark`, `AMOLED`, `Light`, `Ocean`, `Emerald`, `Violet`, `Sunset`) + **Material You** on Android 12+, **7 switchable app icons**, and **6 auto-detected UI languages** (English fallback).
-- 📚 **Smart Library &amp; Tools:** Download Queue, in-app YouTube/SoundCloud Search, Trim (`--download-sections`), SponsorBlock, Loudness Normalization (`loudnorm`), Cookies (`cookies.txt` / browser), Audio &amp; Subtitle language selector, Duplicate Guard &amp; History, Custom Playlists &amp; Favorites, Tag &amp; Cover Editor, Playlist Sync (`--download-archive`), Storage Analyzer &amp; Statistics, lightweight JSON backup, and **QR Wi-Fi Transfer PC ↔ Phone**.
+- 🎧 **4 Full-Screen Audio Player Skins (Android + Windows):**
+  - **SaveNook (Classic)** — balanced artwork, dual-row controls, `±10s` skip &amp; ambient cover glow.
+  - **Deck (AIMP-style)** — framed artwork, quick EQ/Sleep icons &amp; signature cover-colored bottom deck with white-ring `▶/❚❚`.
+  - **Stream (YT Music-style)** — top `[Cover | Lyrics]` toggle with **live inline synced lyrics**, scrollable action pills, white `▶/❚❚` circle &amp; **Up Next** bar.
+  - **Art (SoundCloud-style)** — edge-to-edge rounded artwork, contrast black title/format badges, center floating controls, quick capsule &amp; pure-black 5-icon dock.
+- 🎨 **Customization Studio &amp; 17 Themes:** **5 live animated GPU themes** (`Starfall`, `Aurora`, `Neon Drift`, `Embers`, `Deep Ocean`) + **12 static themes** (`Classic Dark`, `AMOLED`, `Light`, `Ocean`, `Emerald`, `Violet`, `Sunset`, `Nord Frost`, `Sakura Night`, `Mocha`, `Cyberpunk`, `Forest`) + **Material You** (Android 12+), **7 app icons**, pinned interactive Live Preview, active track &amp; mini-player fills, **living cover-art flow**, and **4 seekbar styles** (**Real SoundCloud Waveform**, Squiggly, Sleek, Slim) configurable independently for Full Player &amp; Mini-Player.
+- 🎬 **True Embedded Player (Android + Windows):**
+  - **Windows:** modern embedded WebView2 UI &amp; native in-app video/audio player (no external browser!), Web Audio 5-band EQ + Bass Boost, system tray controls, Drag &amp; Drop, sleep/shutdown countdown after queue.
+  - **Android:** `MediaSessionService` background audio + Bluetooth/Android Auto AVRCP, Picture-in-Picture (PiP), 120 FPS 1:1 swipe-to-expand/collapse player sheet, touch gestures (`±10s`, hold `2x`, brightness/volume swipe), audio track picker, subtitles.
+  - **Both:** resume last track &amp; exact position, **optional Crossfade (Off / 2–5 s)**, **offline synced LRCLIB lyrics** with tap-to-seek, Shuffle, Repeat (Off / All / One), and Sleep timer.
+- 📲 **Fast Background Downloads &amp; In-App Updates:** Android `ForegroundService` with WakeLock/WifiLock, live speed/ETA notification, Wi-Fi-only guard, **Quick Share Sheet** from YouTube/Spotify/TikTok, persistent warm Python `yt-dlp` worker with self-healing auto-update &amp; `HTTP 403` auto-retry, plus **SHA-256 verified in-app auto-updater** on both Windows &amp; Android.
+- 📚 **Smart Library &amp; Power Tools:** import/scan local music &amp; video from your phone or PC, 3 layouts (Compact / Normal / Grid), drag &amp; drop order, multi-select, 2×2 playlist collages, interactive fast-scrollbar, duplicate fingerprint guard, Download Queue, in-app YouTube/SoundCloud Search, Trim (`--download-sections`), SponsorBlock, Loudness Normalization (`loudnorm`), Cookies, Tag &amp; Cover Editor, Playlist Sync, Storage Analyzer, Statistics, JSON backup, **QR Wi-Fi Transfer PC ↔ Phone**, and **6 auto-detected UI languages**.
 
 ## 📥 Downloads
 
-- **Windows 10/11:** [`SaveNook.exe`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.exe) (portable — optional `winget install Gyan.FFmpeg DenoLand.Deno`)
+- **Windows 10/11:** [`SaveNook.exe`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.exe) *(portable — optional `winget install Gyan.FFmpeg DenoLand.Deno`)*
 - **Android 7.0+ (modern phones, smaller):** [`SaveNook-arm64.apk`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook-arm64.apk) *(recommended)*
 - **Android 7.0+ (all devices):** [`SaveNook.apk`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.apk)
 

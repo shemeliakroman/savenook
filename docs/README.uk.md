@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <b>SaveNook v3.0.0 — Зручний завантажувач для Windows і Android із YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok та 1000+ сервісів, вбудованою бібліотекою, плеєром і QR-передачею по Wi-Fi.</b>
+  <b>SaveNook v3.5.0 — Сучасний завантажувач і плеєр для Windows і Android із YouTube, Spotify, Apple Music, Deezer, SoundCloud, TikTok та 1000+ сервісів — з 4 стилями аудіоплеєра, 17 анімованими та базовими темами, реальною SoundCloud-хвилею, живими текстами, EQ і QR-передачею по Wi-Fi.</b>
 </p>
 
 <p align="center">
@@ -26,24 +26,33 @@
 </p>
 
 <p align="center">
-  <img src="screenshot.png" width="32%" alt="SaveNook завантаження">
-  &nbsp;
-  <img src="library.png" width="32%" alt="SaveNook бібліотека">
-  &nbsp;
-  <img src="settings.png" width="30%" alt="SaveNook налаштування">
+  <img src="screenshot.png" width="49%" alt="SaveNook завантаження">
+  <img src="library.png" width="49%" alt="SaveNook бібліотека та живі переливи">
+</p>
+<p align="center">
+  <img src="settings.png" width="49%" alt="SaveNook Студія оформлення">
+  <img src="player.png" width="49%" alt="SaveNook вбудований десктоп-плеєр">
+</p>
+<p align="center">
+  <img src="mobile-skins.png" width="98%" alt="SaveNook Android — 4 стилі аудіоплеєра">
 </p>
 
-## ✨ Основне у `v3.0.0`
+## ✨ Основне у `v3.5.0`
 
 - 🌐 **1000+ платформ:** YouTube (до 4K/8K), YouTube Music, **Spotify**, **Apple Music**, **Deezer**, SoundCloud, Bandcamp, TikTok, Instagram, Twitch, X/Twitter, Reddit, Facebook, Vimeo та інші.
-- 📲 **Фонове скачування на Android:** `ForegroundService` (`dataSync`) працює з вимкненим екраном, живе сповіщення зі швидкістю й ETA, режим «Тільки по Wi-Fi», кеш `yt-dlp` і черга.
-- 🎬 **Вбудований плеєр:** фонове аудіо (`MediaSessionService`, Bluetooth/Android Auto), **PiP**, жести (`±10с`, `2x`, яскравість/гучність), вибір аудіодоріжки, субтитри, **офлайн-тексти пісень LRCLIB**, **5-смуговий еквалайзер + Bass Boost**, **опційний Crossfade (Вимк. / 2–5 с у Налаштуваннях)**, Shuffle, Repeat і таймер сну.
-- 🎨 **Кастомізація:** 7 тем + **Material You** (Android 12+), 7 іконок додатку, 6 мов з автовизначенням.
-- 📚 **Інструменти:** вбудований пошук YouTube/SoundCloud, обрізка фрагмента (Trim), SponsorBlock, Loudness Normalization, Cookies, захист від дублікатів + історія, власні плейлисти та Улюблене, редактор тегів і обкладинок, синхронізація плейлистів (`--download-archive`), аналізатор місця й статистика, бекап JSON, **QR-передача ПК ↔ Телефон по Wi-Fi**, системний трей і Drag & Drop на Windows.
+- 🎧 **4 стилі повноекранного аудіоплеєра (Android + Windows):**
+  - **SaveNook (Класичний)** — збалансована обкладинка, дворівневі кнопки з перемоткою `±10с` і Ambient Glow.
+  - **Дека (AIMP-стиль)** — обкладинка в рамці, швидкі EQ/Таймер сну та фірмова кольорова нижня дека з білим кільцем `▶/❚❚`.
+  - **Стрім (YT Music-стиль)** — верхній перемикач `[Обкладинка | Текст]` із **живими синхронізованими текстами прямо в плеєрі**, капсулами дій, білим кругом `▶/❚❚` та «Далі в черзі».
+  - **Арт (SoundCloud-стиль)** — повноекранна заокруглена обкладинка, контрастні чорні плашки, кнопки по центру, капсула швидкого керування та чорний 5-іконковий док.
+- 🎨 **Студія оформлення та 17 тем:** **5 живих анімованих GPU-тем** (*Зорепад, Полярне сяйво, Неоновий дрейф, Іскри, Глибина*) + **12 статичних тем** + **Material You** (Android 12+), **7 іконок додатку**, закріплене живе прев'ю, заливки активного треку й міні-плеєра, **живі переливи фону під обкладинку** та **4 стилі повзунка перемотки** (**справжня SoundCloud-хвиля**, Хвиляста лінія, Класичний, Мінімал) окремо для плеєра й міні-плеєра.
+- 🎬 **Справжній вбудований плеєр (Android + Windows):** на Windows — сучасний WebView2 інтерфейс і вбудований відео/аудіоплеєр (без зовнішнього браузера!), Web Audio 5-смуговий EQ + Bass Boost, трей і Drag & Drop; на Android — фонове аудіо `MediaSessionService` (Bluetooth/Android Auto), **PiP**, 120 FPS 1:1 свайп-шторка, жести (`±10с`, `2x`, яскравість/гучність), вибір аудіодоріжки, субтитри; на обох — збереження останньої пісні й позиції, **офлайн-тексти LRCLIB**, **опційний Crossfade (Вимк. / 2–5 с)**, Shuffle, Repeat і таймер сну.
+- 📲 **Фонове скачування й автооновлення всередині програми:** `ForegroundService` (`dataSync`) працює з вимкненим екраном, швидка шторка **Quick Share** («Поділитися → SaveNook»), режим «Тільки по Wi-Fi», швидкий теплий воркер `yt-dlp` із резервним апдейтером і автоповтором `HTTP 403`, а також **оновлення SaveNook прямо всередині програми** з перевіркою SHA-256.
+- 📚 **Розумна бібліотека й інструменти:** імпорт будь-якої музики та відео з телефона й ПК, 3 макети (Компактний / Стандартний / Плитка), Drag & Drop порядок, мультивибір, колажі 2×2 у плейлистах, швидкий скролбар, надійний анти-дублікат, вбудований пошук YouTube/SoundCloud, обрізка (Trim), SponsorBlock, Loudness Normalization, Cookies, редактор тегів і обкладинок, синхронізація плейлистів, аналізатор місця й статистика, бекап JSON, **QR-передача ПК ↔ Телефон по Wi-Fi** і 6 мов з автовизначенням.
 
 ## 📥 Завантаження
 
-- **Windows 10/11:** [`SaveNook.exe`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.exe) (за потреби: `winget install Gyan.FFmpeg DenoLand.Deno`)
+- **Windows 10/11:** [`SaveNook.exe`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.exe) *(за потреби: `winget install Gyan.FFmpeg DenoLand.Deno`)*
 - **Android 7.0+ (сучасні телефони, менший розмір):** [`SaveNook-arm64.apk`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook-arm64.apk) *(рекомендовано)*
 - **Android 7.0+ (усі пристрої):** [`SaveNook.apk`](https://github.com/shemeliakroman/savenook/releases/latest/download/SaveNook.apk)
 
