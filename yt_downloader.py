@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.5.1"
+APP_VERSION = "3.6.0"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -230,10 +230,23 @@ DEFAULTS = {
     "player_bg_style": "flow",
     "player_layout": "classic",
     "ui_shape": "rounded",
+    "cover_style": "standard",
+    "glass_mode": False,
+    "ui_font": "system",
+    "ui_density": "normal",
     "flow_motion": "playing",
     "seekbar_style": "sleek",
     "mini_seekbar_style": "sleek",
     "reduced_motion": False,
+    "audio_fx_enabled": True,
+    "audio_fx_preset": "normal",
+    "pitch": 1.0,
+    "reverb_pct": 0,
+    "sleep_fade_out": True,
+    "turbo_fragments": 1,
+    "swipe_actions_enabled": True,
+    "swipe_left_action": "play_next",
+    "swipe_right_action": "favorite",
 }
 
 

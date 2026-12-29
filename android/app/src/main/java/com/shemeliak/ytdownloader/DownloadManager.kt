@@ -52,6 +52,16 @@ data class DownloadParams(
     val audioLang: String = "auto",
     val subLang: String = "auto",
     val archiveFilePath: String? = null,
+    val turboFragments: Int = 4,
+    val createPlaylistName: String? = null,
+)
+
+data class PlaylistEntry(
+    val id: String,
+    val title: String,
+    val channel: String,
+    val durationSec: Long,
+    val url: String,
 )
 
 data class QueuedDownload(
@@ -355,7 +365,7 @@ object DownloadManager {
         return true
     }
 
-    private fun buildSpeedArgs(fastYouTube: Boolean): List<String> {
+    private fun buildSpeedArgs(fastYouTube: Boolean, turboFragments: Int = 4): List<String> {
         val args = mutableListOf(
             "--cache-dir", cacheDir().absolutePath,
             "--force-ipv4",
@@ -363,8 +373,12 @@ object DownloadManager {
             "--ignore-config",
             "--no-mtime",
             "--newline",
-            "--concurrent-fragments", "4",
         )
+        val frags = turboFragments.coerceIn(1, 8)
+        if (frags > 1) {
+            args.add("--concurrent-fragments")
+            args.add(frags.toString())
+        }
         if (fastYouTube) {
             args.add("--no-check-formats")
             args.add("--extractor-args")
@@ -373,14 +387,17 @@ object DownloadManager {
         return args
     }
 
-    private fun applySpeedOptions(req: YoutubeDLRequest, fastYouTube: Boolean = false) {
+    private fun applySpeedOptions(req: YoutubeDLRequest, fastYouTube: Boolean = false, turboFragments: Int = 4) {
         req.addOption("--cache-dir", cacheDir().absolutePath)
         req.addOption("--force-ipv4")
         req.addOption("--socket-timeout", 10)
         req.addOption("--ignore-config")
         req.addOption("--no-mtime")
         req.addOption("--newline")
-        req.addOption("--concurrent-fragments", 4)
+        val frags = turboFragments.coerceIn(1, 8)
+        if (frags > 1) {
+            req.addOption("--concurrent-fragments", frags)
+        }
         if (fastYouTube) {
             req.addOption("--no-check-formats")
             req.addOption("--extractor-args", YT_FAST_EXTRACTOR_ARGS)
@@ -442,6 +459,159 @@ object DownloadManager {
         prefetchJob?.cancel()
         if (pid != null) {
             runCatching { YoutubeDL.getInstance().destroyProcessById(pid) }
+        }
+    }
+
+    suspend fun inspectPlaylistEntries(url: String): Pair<String, List<PlaylistEntry>> {
+        initJob?.join()
+        if (url.isBlank()) return "" to emptyList()
+        if (PlatformResolver.isMusicResolverUrl(url)) {
+            return runCatching {
+                val col = PlatformResolver.resolveMusicUrl(url)
+                cacheSpotifyCollection(url, col)
+                val entries = col.tracks.mapIndexed { idx, t ->
+                    val label = if (t.artist.isNotBlank()) "${t.artist} - ${t.title}" else t.title
+                    PlaylistEntry(
+                        id = "${col.id}_$idx",
+                        title = t.title.ifBlank { label },
+                        channel = t.artist,
+                        durationSec = t.durationSec,
+                        url = t.sourceUrl.ifBlank { url },
+                    )
+                }
+                col.title to entries
+            }.getOrDefault("" to emptyList())
+        }
+        if (!_state.value.engineReady) return "" to emptyList()
+        cancelPrefetch()
+        return runCatching<Pair<String, List<PlaylistEntry>>> {
+            val argv = buildSpeedArgs(fastYouTube = false, turboFragments = 1) + listOf("--flat-playlist", "--yes-playlist")
+            val rawJson = YtDlpWorker.runJson(
+                app = app,
+                url = url,
+                argv = argv,
+                useQjs = false,
+            ) ?: run {
+                val pid = "pl_pick_${System.currentTimeMillis()}"
+                val req = YoutubeDLRequest(url)
+                applySpeedOptions(req, fastYouTube = false, turboFragments = 1)
+                req.addOption("--flat-playlist")
+                req.addOption("--yes-playlist")
+                req.addOption("--dump-single-json")
+                req.addOption("--skip-download")
+                YoutubeDL.getInstance().execute(req, processId = pid, redirectErrorStream = false, callback = null).out.trim()
+            }
+            val root = JSONObject(rawJson)
+            val plTitle = root.optString("title", "").trim()
+            val arr = root.optJSONArray("entries") ?: return@runCatching plTitle to emptyList<PlaylistEntry>()
+            val out = mutableListOf<PlaylistEntry>()
+            val isYt = PlatformResolver.isYouTubeFamily(url)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val eid = o.optString("id", "").ifBlank { "e_$i" }
+                var eu = o.optString("webpage_url", "").ifBlank { o.optString("url", "") }
+                if (isYt && !eu.startsWith("http") && eid.length == 11) {
+                    eu = "https://www.youtube.com/watch?v=$eid"
+                }
+                if (!eu.startsWith("http")) continue
+                val t = o.optString("title", "").trim()
+                if (t.equals("[Deleted video]", true) || t.equals("[Private video]", true)) continue
+                out.add(
+                    PlaylistEntry(
+                        id = eid,
+                        title = t.ifBlank { "Track ${i + 1}" },
+                        channel = o.optString("channel", o.optString("uploader", "")).trim(),
+                        durationSec = o.optLong("duration", 0L),
+                        url = eu,
+                    )
+                )
+            }
+            plTitle to out.toList()
+        }.getOrDefault("" to emptyList())
+    }
+
+    fun trimLocalMedia(
+        context: Context,
+        item: MediaItem,
+        startSec: Float,
+        endSec: Float,
+        setAsRingtone: Boolean,
+    ): Pair<MediaItem?, android.net.Uri?> {
+        val ffmpegBin = File(context.applicationInfo.nativeLibraryDir, "libffmpeg.so")
+        if (!ffmpegBin.exists()) return null to null
+        val ffmpegLibDir = File(context.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
+        val workDir = File(context.cacheDir, "cutter_${System.currentTimeMillis()}").apply { mkdirs() }
+        return try {
+            val extLow = item.ext.lowercase(Locale.ROOT).ifBlank { if (item.kind == "audio") "mp3" else "mp4" }
+            val uri = android.net.Uri.parse(item.uriString)
+            val srcFile: File = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                File(uri.path!!)
+            } else {
+                val tmpIn = File(workDir, "in.$extLow")
+                context.contentResolver.openInputStream(uri)?.use { ins ->
+                    tmpIn.outputStream().use { outs -> ins.copyTo(outs, 65536) }
+                } ?: return null to null
+                tmpIn
+            }
+            if (!srcFile.exists() || srcFile.length() <= 0L) return null to null
+
+            val cleanStem = sanitizeFileName(item.title).take(80).ifBlank { "clip" }
+            val outExt = if (setAsRingtone) "mp3" else extLow
+            val outFile = File(workDir, "${cleanStem}_cut.$outExt")
+            val sStr = String.format(Locale.US, "%.2f", startSec.coerceAtLeast(0f))
+            val durStr = String.format(Locale.US, "%.2f", (endSec - startSec).coerceAtLeast(1f))
+
+            fun runCut(reencode: Boolean): Boolean {
+                if (outFile.exists()) outFile.delete()
+                val cmd = mutableListOf(
+                    ffmpegBin.absolutePath, "-y", "-v", "error",
+                    "-ss", sStr, "-i", srcFile.absolutePath, "-t", durStr,
+                )
+                if (setAsRingtone || (reencode && item.kind == "audio")) {
+                    cmd.addAll(listOf("-vn", "-c:a", "libmp3lame", "-q:a", "2"))
+                } else if (!reencode) {
+                    cmd.addAll(listOf("-c", "copy", "-avoid_negative_ts", "make_zero"))
+                } else {
+                    cmd.addAll(listOf("-c:v", "copy", "-c:a", "aac", "-b:a", "192k"))
+                }
+                cmd.add(outFile.absolutePath)
+                val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+                pb.environment()["LD_LIBRARY_PATH"] = ffmpegLibDir.absolutePath
+                val proc = pb.start()
+                proc.inputStream.bufferedReader().readText()
+                val rc = proc.waitFor()
+                return rc == 0 && outFile.exists() && outFile.length() > 1024L
+            }
+
+            val ok = if (setAsRingtone) {
+                runCut(reencode = true)
+            } else {
+                runCut(reencode = false) || runCut(reencode = true)
+            }
+            if (!ok) return null to null
+
+            val ringUri = if (setAsRingtone) {
+                libraryRepo.saveRingtoneFile(outFile, "${item.title} (Cut)")
+            } else null
+
+            val savedItem = if (!setAsRingtone) {
+                libraryRepo.importDownloadedFile(
+                    stagingFile = outFile,
+                    mode = item.kind,
+                    hintTitle = "${item.title} (Cut)",
+                    hintChannel = item.channel,
+                    sourceUrl = item.sourceUrl,
+                    subfolder = null,
+                    platform = item.platform.ifBlank { "device" },
+                    coverOverrideFile = item.thumbPath?.let { File(it) }?.takeIf { it.exists() },
+                )?.also { _libraryChanged.tryEmit(Unit) }
+            } else null
+
+            savedItem to ringUri
+        } catch (_: Exception) {
+            null to null
+        } finally {
+            runCatching { workDir.deleteRecursively() }
         }
     }
 
@@ -640,6 +810,14 @@ object DownloadManager {
             }
         }
 
+        if (!params.createPlaylistName.isNullOrBlank() && savedItems.isNotEmpty()) {
+            val plName = params.createPlaylistName.trim()
+            val existing = libraryRepo.listPlaylists().firstOrNull { it.name.equals(plName, ignoreCase = true) }
+            val pl = existing ?: libraryRepo.createPlaylist(plName)
+            if (pl != null) {
+                libraryRepo.addItemsToPlaylist(pl.id, savedItems.map { it.id })
+            }
+        }
         _libraryChanged.tryEmit(Unit)
 
         val lang = params.lang
@@ -915,6 +1093,14 @@ object DownloadManager {
                 saved.add(item)
                 libraryRepo.recordHistory(targetUrl, item.title, plat.id, params.mode, if (params.mode == "audio") params.audioFormat else params.videoFormat)
                 libraryRepo.recordDownloadStat(1)
+                if (!params.createPlaylistName.isNullOrBlank()) {
+                    val plName = params.createPlaylistName.trim()
+                    val existing = libraryRepo.listPlaylists().firstOrNull { it.name.equals(plName, ignoreCase = true) }
+                    val pl = existing ?: libraryRepo.createPlaylist(plName)
+                    if (pl != null) {
+                        libraryRepo.addItemsToPlaylist(pl.id, listOf(item.id))
+                    }
+                }
                 _libraryChanged.tryEmit(Unit)
             }
         }
@@ -1072,6 +1258,14 @@ object DownloadManager {
                     saved.add(item)
                     libraryRepo.recordHistory(track.sourceUrl, item.title, PlatformResolver.detectPlatform(targetUrl).id, "audio", spParams.audioFormat)
                     libraryRepo.recordDownloadStat(1)
+                    if (!params.createPlaylistName.isNullOrBlank()) {
+                        val plName = params.createPlaylistName.trim()
+                        val existing = libraryRepo.listPlaylists().firstOrNull { it.name.equals(plName, ignoreCase = true) }
+                        val pl = existing ?: libraryRepo.createPlaylist(plName)
+                        if (pl != null) {
+                            libraryRepo.addItemsToPlaylist(pl.id, listOf(item.id))
+                        }
+                    }
                     _libraryChanged.tryEmit(Unit)
                 }
                 runCatching { trackDir.deleteRecursively() }
@@ -1092,7 +1286,7 @@ object DownloadManager {
         isSpotify: Boolean,
         fastYouTube: Boolean,
     ): List<String> {
-        val args = buildSpeedArgs(fastYouTube).toMutableList()
+        val args = buildSpeedArgs(fastYouTube, params.turboFragments).toMutableList()
         args.addAll(listOf("-o", outTemplate))
         args.add(if (params.wholePlaylist) "--yes-playlist" else "--no-playlist")
 
@@ -1171,9 +1365,9 @@ object DownloadManager {
         isSpotify: Boolean,
         fastYouTube: Boolean = false,
     ) {
-        applySpeedOptions(req, fastYouTube)
+        applySpeedOptions(req, fastYouTube, params.turboFragments)
         val nonSpeedArgs = buildCommonDownloadArgs(url, outTemplate, params, isSpotify, fastYouTube = false)
-            .drop(buildSpeedArgs(false).size)
+            .drop(buildSpeedArgs(false, params.turboFragments).size)
         req.addCommands(nonSpeedArgs)
     }
 

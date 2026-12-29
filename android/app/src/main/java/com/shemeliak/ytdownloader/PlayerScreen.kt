@@ -73,16 +73,26 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -304,6 +314,14 @@ fun PlayerScreen(
     onCycleRepeat: () -> Unit = {},
     onSetSleep: (Int, Boolean) -> Unit = { _, _ -> },
     onLoadLyrics: () -> Unit = {},
+    onAdjustLyricsOffset: (Long) -> Unit = {},
+    onOpenLyricsEditor: () -> Unit = {},
+    onCloseLyricsEditor: () -> Unit = {},
+    onSaveManualLyrics: (String) -> Unit = {},
+    onToggleAudioFxEnabled: () -> Unit = {},
+    onSelectAudioFxPreset: (String) -> Unit = {},
+    onSetPitch: (Float) -> Unit = {},
+    onSetReverb: (Int) -> Unit = {},
     onSelectEqPreset: (String) -> Unit = {},
     onSetEqBand: (Int, Int) -> Unit = { _, _ -> },
     onSetBassBoost: (Int) -> Unit = {},
@@ -878,6 +896,8 @@ fun PlayerScreen(
                             onOpenExternal = { onOpenExternal(item) },
                             onShare = { onShare(item) },
                             onLoadLyrics = onLoadLyrics,
+                            onAdjustLyricsOffset = onAdjustLyricsOffset,
+                            onOpenLyricsEditor = onOpenLyricsEditor,
                             onOpenEq = { eqOpen = true },
                             onOpenQueue = { playlistOpen = true },
                             onSetSleep = onSetSleep,
@@ -906,25 +926,17 @@ fun PlayerScreen(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             val classicArtCorner = if (uiShape.isSquare) 2.dp else 24.dp
-                            Box(
-                                modifier = Modifier
-                                    .size(236.dp)
-                                    .shadow(22.dp, RoundedCornerShape(classicArtCorner), ambientColor = glowPrimary, spotColor = glowPrimary)
-                                    .clip(RoundedCornerShape(classicArtCorner))
-                                    .background(Color(0xFF23232B)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                                    AsyncImage(
-                                        model = File(item.thumbPath),
-                                        contentDescription = item.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(78.dp))
-                                }
-                            }
+                            PlayerCoverArtwork(
+                                thumbPath = item.thumbPath,
+                                title = item.title,
+                                coverStyle = state.coverStyle,
+                                isPlaying = state.isPlaying,
+                                reducedMotion = state.reducedMotion,
+                                accent = accent,
+                                glowColor = glowPrimary,
+                                standardCorner = classicArtCorner,
+                                modifier = Modifier.size(if (state.coverStyle == "borderless") 268.dp else 236.dp),
+                            )
                             Spacer(Modifier.height(22.dp))
                             Text(
                                 text = item.title,
@@ -1358,21 +1370,44 @@ fun PlayerScreen(
     }
     }
 
-    // Interactive Synced Lyrics (#2) with auto-scroll & tap-to-seek
+    // Interactive Synced Lyrics (#2 + #7 timing offset & manual offline editor!)
     if (lyricsOpen) {
         ModalBottomSheet(
             onDismissRequest = { lyricsOpen = false },
             containerColor = SheetBg,
             contentColor = Color.White,
         ) {
-            Column(modifier = Modifier.fillMaxWidth().height(400.dp).padding(horizontal = 18.dp)) {
-                Text(I18n.tr(state.lang, "lyrics_btn"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Spacer(Modifier.height(10.dp))
+            Column(modifier = Modifier.fillMaxWidth().height(430.dp).padding(horizontal = 18.dp)) {
                 val res = state.lyricsResult
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(I18n.tr(state.lang, "lyrics_btn"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(7.dp), color = Color(0xFF2A2A35), onClick = { onAdjustLyricsOffset(-500L) }) {
+                            Text("-0.5s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                        }
+                        Text(
+                            String.format(java.util.Locale.US, "%+.1fs", res.offsetMs / 1000.0),
+                            color = Color(0xFFB8B8C8),
+                            fontSize = 11.5.sp,
+                        )
+                        Surface(shape = RoundedCornerShape(7.dp), color = Color(0xFF2A2A35), onClick = { onAdjustLyricsOffset(500L) }) {
+                            Text("+0.5s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                        }
+                        Surface(shape = RoundedCornerShape(7.dp), color = accent.copy(alpha = 0.25f), onClick = onOpenLyricsEditor) {
+                            Text(I18n.tr(state.lang, "lyrics_edit"), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 when {
                     state.lyricsLoading -> Text(I18n.tr(state.lang, "lyrics_loading"), color = Color(0xFFA6A6B2))
                     res.lines.isNotEmpty() -> {
-                        val activeIdx = res.lines.indexOfLast { it.timeMs <= state.positionMs + 200L }
+                        val effPos = (state.positionMs + res.offsetMs).coerceAtLeast(0L)
+                        val activeIdx = res.lines.indexOfLast { it.timeMs <= effPos + 200L }
                         val listState = rememberLazyListState()
                         LaunchedEffect(activeIdx) {
                             if (activeIdx >= 0) {
@@ -1393,7 +1428,7 @@ fun PlayerScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onSeekTo(line.timeMs) },
+                                        .clickable { onSeekTo((line.timeMs - res.offsetMs).coerceAtLeast(0L)) },
                                 ) {
                                     Text(
                                         text = line.text.ifBlank { "♪" },
@@ -1415,19 +1450,127 @@ fun PlayerScreen(
         }
     }
 
+    if (state.lyricsEditorOpen) {
+        var draft by remember(item.id, state.lyricsResult.rawText) {
+            mutableStateOf(state.lyricsResult.rawText.ifBlank { state.lyricsResult.plain })
+        }
+        AlertDialog(
+            onDismissRequest = onCloseLyricsEditor,
+            containerColor = SheetBg,
+            title = { Text(I18n.tr(state.lang, "lyrics_edit_title"), color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text(I18n.tr(state.lang, "lyrics_edit_hint"), color = Color(0xFF8C8C9A), fontSize = 12.sp) },
+                    minLines = 6,
+                    maxLines = 12,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onSaveManualLyrics(draft) },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent),
+                ) { Text(I18n.tr(state.lang, "lyrics_save"), color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = onCloseLyricsEditor) {
+                    Text(I18n.tr(state.lang, "del_cancel"), color = Color(0xFFA6A6B2))
+                }
+            },
+        )
+    }
+
     if (eqOpen) {
         ModalBottomSheet(
             onDismissRequest = { eqOpen = false },
             containerColor = SheetBg,
             contentColor = Color.White,
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(I18n.tr(state.lang, "eq_title"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(I18n.tr(state.lang, "audio_fx_title"), fontWeight = FontWeight.Bold, fontSize = 16.5.sp)
+                    Switch(
+                        checked = state.audioFxEnabled,
+                        onCheckedChange = { onToggleAudioFxEnabled() },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent),
+                    )
+                }
+
+                // Live Audio FX Modes: Normal / Slowed+Reverb / Nightcore / 8D Space
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
+                    listOf(
+                        "normal" to "fx_normal",
+                        "slowed" to "fx_slowed",
+                        "nightcore" to "fx_nightcore",
+                        "space8d" to "fx_8d",
+                    ).forEach { (key, tk) ->
+                        val sel = state.audioFxPreset == key && state.audioFxEnabled
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (sel) accent else Color(0xFF2B2B36),
+                            onClick = { onSelectAudioFxPreset(key) },
+                        ) {
+                            Text(
+                                text = I18n.tr(state.lang, tk),
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Pitch & Reverb sliders
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(I18n.tr(state.lang, "fx_pitch"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(82.dp))
+                    Slider(
+                        value = state.playbackPitch,
+                        onValueChange = { onSetPitch(it) },
+                        valueRange = 0.65f..1.45f,
+                        enabled = state.audioFxEnabled,
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(String.format(java.util.Locale.US, "%.2fx", state.playbackPitch), color = Color(0xFFD0D0DC), fontSize = 11.sp, modifier = Modifier.width(42.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(I18n.tr(state.lang, "fx_reverb"), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(82.dp))
+                    Slider(
+                        value = state.reverbPct.toFloat(),
+                        onValueChange = { onSetReverb(it.roundToInt()) },
+                        valueRange = 0f..100f,
+                        enabled = state.audioFxEnabled,
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${state.reverbPct}%", color = Color(0xFFD0D0DC), fontSize = 11.sp, modifier = Modifier.width(42.dp))
+                }
+
+                Text(I18n.tr(state.lang, "eq_title"), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFD8D8E4))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
                     listOf("flat", "bass", "rock", "pop", "vocal", "night").forEach { p ->
                         val sel = state.eqPreset == p
                         Surface(shape = RoundedCornerShape(8.dp), color = if (sel) accent else Color(0xFF2B2B36), onClick = { onSelectEqPreset(p) }) {
-                            Text(I18n.tr(state.lang, "eq_$p"), color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            Text(I18n.tr(state.lang, "eq_$p"), color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
                         }
                     }
                 }
@@ -1439,6 +1582,7 @@ fun PlayerScreen(
                             value = db.toFloat(),
                             onValueChange = { onSetEqBand(idx, it.roundToInt()) },
                             valueRange = -12f..12f,
+                            enabled = state.audioFxEnabled,
                             colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
                             modifier = Modifier.weight(1f),
                         )
@@ -1451,12 +1595,13 @@ fun PlayerScreen(
                         value = state.bassBoost.toFloat(),
                         onValueChange = { onSetBassBoost(it.roundToInt()) },
                         valueRange = 0f..100f,
+                        enabled = state.audioFxEnabled,
                         colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
                         modifier = Modifier.weight(1f),
                     )
                     Text("${state.bassBoost}%", color = Color(0xFFD0D0DC), fontSize = 11.sp, modifier = Modifier.width(38.dp))
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
             }
         }
     }

@@ -91,30 +91,82 @@ def _find_own_hwnd(window=None, title=None):
     return 0
 
 
+_LAST_WIN_ICONS = []
+
+
 def _set_win_titlebar_theme(title, dark=True, ico_path=None, window=None):
-    """Apply native Windows 10/11 dark/light titlebar & live icon to the WebView2 HWND."""
+    """Apply native Windows 10/11 dark/light titlebar & live window/taskbar icon to the WebView2 HWND."""
     if not IS_WIN:
         return
     try:
         user32 = ctypes.windll.user32
         dwmapi = ctypes.windll.dwmapi
+        user32.LoadImageW.argtypes = [wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        user32.DestroyIcon.argtypes = [wintypes.HICON]
+        user32.DestroyIcon.restype = wintypes.BOOL
+
         hwnd = _find_own_hwnd(window=window, title=title)
-        if not hwnd:
-            return
-        val = ctypes.c_int(1 if dark else 0)
-        for attr in (20, 19):
-            try:
-                dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
-            except Exception:
-                pass
+        if hwnd:
+            val = ctypes.c_int(1 if dark else 0)
+            for attr in (20, 19):
+                try:
+                    dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+                except Exception:
+                    pass
+
         if ico_path and os.path.exists(str(ico_path)):
-            ico = str(ico_path)
-            h_sm = user32.LoadImageW(None, ico, 1, 16, 16, 0x0010)
-            h_bg = user32.LoadImageW(None, ico, 1, 48, 48, 0x0010)
-            if h_sm:
-                user32.SendMessageW(hwnd, 0x0080, 0, h_sm)
-            if h_bg:
-                user32.SendMessageW(hwnd, 0x0080, 1, h_bg)
+            ico = os.path.abspath(str(ico_path))
+            # 1) Update WinForms Form.Icon directly (updates Titlebar + Taskbar + Alt+Tab reliably on Win10/11)
+            if window is not None:
+                try:
+                    from webview.platforms import winforms
+                    form = winforms.BrowserView.instances.get(window.uid)
+                    if form is not None:
+                        from System.Drawing import Icon as NetIcon
+                        from System import Action
+
+                        def _apply_net_icon():
+                            try:
+                                new_ic = NetIcon(ico)
+                                old_ic = getattr(form, "Icon", None)
+                                form.Icon = new_ic
+                                if old_ic is not None and old_ic is not new_ic:
+                                    try:
+                                        old_ic.Dispose()
+                                    except Exception:
+                                        pass
+                            except Exception:
+                                pass
+
+                        if getattr(form, "InvokeRequired", False):
+                            form.Invoke(Action(_apply_net_icon))
+                        else:
+                            _apply_net_icon()
+                except Exception:
+                    pass
+            # 2) Also push WM_SETICON directly to HWND for immediate refresh
+            if hwnd:
+                h_sm = user32.LoadImageW(None, ico, 1, 16, 16, 0x0010)
+                h_bg = user32.LoadImageW(None, ico, 1, 48, 48, 0x0010)
+                if h_sm:
+                    user32.SendMessageW(hwnd, 0x0080, 0, h_sm)
+                if h_bg:
+                    user32.SendMessageW(hwnd, 0x0080, 1, h_bg)
+                old_handles = list(_LAST_WIN_ICONS)
+                _LAST_WIN_ICONS.clear()
+                if h_sm:
+                    _LAST_WIN_ICONS.append(h_sm)
+                if h_bg:
+                    _LAST_WIN_ICONS.append(h_bg)
+                for oh in old_handles:
+                    if oh not in _LAST_WIN_ICONS:
+                        try:
+                            user32.DestroyIcon(oh)
+                        except Exception:
+                            pass
     except Exception:
         pass
 
@@ -173,6 +225,20 @@ class DesktopController:
         self.s.setdefault("seekbar_style", "sleek")
         self.s.setdefault("mini_seekbar_style", "sleek")
         self.s.setdefault("reduced_motion", False)
+        self.s.setdefault("cover_style", "standard")
+        self.s.setdefault("glass_mode", False)
+        self.s.setdefault("ui_font", "system")
+        self.s.setdefault("ui_density", "normal")
+        self.s.setdefault("audio_fx_enabled", True)
+        self.s.setdefault("audio_fx_preset", "normal")
+        self.s.setdefault("pitch", 1.0)
+        self.s.setdefault("reverb_pct", 0)
+        self.s.setdefault("sleep_fade_out", True)
+        self.s.setdefault("turbo_fragments", 4)
+        self.s.setdefault("lib_group_by", "none")
+        self.s.setdefault("swipe_actions_enabled", True)
+        self.s.setdefault("swipe_left_action", "play_next")
+        self.s.setdefault("swipe_right_action", "playlist")
 
         lang_pref = self.s.get("lang", "auto")
         if lang_pref == "auto" or lang_pref not in LANGS:
@@ -387,16 +453,19 @@ class DesktopController:
         if not it:
             return None
         d = dict(it)
-        d["exists"] = os.path.exists(d.get("path") or "")
+        p = d.get("path") or ""
+        d["exists"] = os.path.exists(p)
         d["has_thumb"] = bool(self.library.thumb_path(d))
+        d["folder"] = os.path.basename(os.path.dirname(p)) if p else "SaveNook"
         return d
 
-    def list_library(self, kind="all", query="", sort="newest", playlist_id=None, source="all"):
+    def list_library(self, kind="all", query="", sort="newest", playlist_id=None, source="all", group_by="none"):
         if kind == "playlists":
             kind = "all"
+            group_by = "none"
         else:
             playlist_id = None
-        items = self.library.list_items(kind=kind, query=query, sort=sort, playlist_id=playlist_id, source=source)
+        items = self.library.list_items(kind=kind, query=query, sort=sort, playlist_id=playlist_id, source=source, group_by=group_by)
         out = [self._ser_item(it) for it in items]
         total_bytes = sum(int(x.get("size") or 0) for x in out if x.get("exists"))
         return {
@@ -451,9 +520,10 @@ class DesktopController:
 
     def _resolve_icon_path(self):
         v = self.s.get("icon", "classic")
-        cand = self._res(f"icons/icon_{v}.ico")
-        if os.path.exists(cand):
-            return cand
+        for rel in (f"icons/{v}.ico", f"icons/icon_{v}.ico"):
+            cand = self._res(rel)
+            if os.path.exists(cand):
+                return cand
         return self._res("icon.ico")
 
     def _sync_tray(self):
@@ -722,6 +792,7 @@ class DesktopController:
             "trim_from": (payload.get("trim_from") or "").strip(),
             "trim_to": (payload.get("trim_to") or "").strip(),
             "archive_path": (payload.get("archive_path") or "").strip(),
+            "create_playlist_name": (payload.get("create_playlist_name") or "").strip(),
         }
 
         if self.busy:
@@ -787,8 +858,10 @@ class DesktopController:
             "--windows-filenames",
             "--retries", "3",
             "--fragment-retries", "3",
-            "--concurrent-fragments", "4",
         ]
+        turbo = int(self.s.get("turbo_fragments", 4) or 1)
+        if turbo > 1:
+            a += ["--concurrent-fragments", str(max(2, min(8, turbo)))]
         if self.ffmpeg:
             a += ["--ffmpeg-location", self.ffmpeg]
         if self.deno:
@@ -901,6 +974,7 @@ class DesktopController:
             self.core._ensure_ytdlp()
             ydl_mod = self.core.yt_dlp
             ok_paths = []
+            ok_ids = []
             failed = 0
             errors = []
             last_item_id = None
@@ -914,6 +988,8 @@ class DesktopController:
                     has_sp = True
                     sp_ok, sp_fail, sp_errs, sp_last = self._download_spotify_url(ydl_mod, u, folder, s, logger)
                     ok_paths.extend(sp_ok)
+                    for fp_sp in sp_ok:
+                        ok_ids.append(make_id(os.path.normpath(os.path.abspath(fp_sp))))
                     failed += sp_fail
                     errors.extend(sp_errs)
                     if sp_last:
@@ -945,6 +1021,7 @@ class DesktopController:
                         item = self.library.add_from_download(fp, entry_info, s["mode"], self.ffmpeg)
                         if item:
                             last_item_id = item["id"]
+                            ok_ids.append(item["id"])
                             self.library.record_history(
                                 entry_info.get("webpage_url") or u,
                                 item.get("title") or os.path.basename(fp),
@@ -965,6 +1042,12 @@ class DesktopController:
 
             self.last_file = ok_paths[-1] if ok_paths else None
             self.last_item_id = last_item_id
+            pl_auto = (s.get("create_playlist_name") or "").strip()
+            if pl_auto and ok_ids:
+                existing_pl = next((p for p in self.library.list_playlists() if p["name"].lower() == pl_auto.lower()), None)
+                pl_obj = existing_pl or self.library.create_playlist(pl_auto)
+                if pl_obj:
+                    self.library.add_items_to_playlist(pl_obj["id"], ok_ids)
             if not ok_paths:
                 raise RuntimeError(errors[0] if errors else (logger.errors[-1] if logger.errors else "No files downloaded"))
 
@@ -1415,6 +1498,114 @@ class DesktopController:
                 pass
         return bars
 
+    def inspect_playlist(self, url):
+        """Return {'title': str, 'entries': [{id, title, channel, duration, url}]} for selective playlist picker (#5)."""
+        u = (url or "").strip()
+        if not u:
+            return {"title": "", "entries": []}
+        try:
+            if platforms.is_music_resolver_url(u):
+                col = platforms.resolve_music_url(u)
+                if col and col.get("tracks"):
+                    self._spotify_cache[u] = (col, time.time())
+                    entries = []
+                    for idx, tr in enumerate(col["tracks"]):
+                        entries.append({
+                            "id": f"sp_{idx}",
+                            "title": (tr.get("title") or f"Track {idx + 1}").strip(),
+                            "channel": (tr.get("artist") or "").strip(),
+                            "duration": int(tr.get("duration_sec") or 0),
+                            "url": tr.get("source_url") or u,
+                        })
+                    return {"title": col.get("title") or "Playlist", "entries": entries}
+            self.core._ensure_ytdlp()
+            opts = {"quiet": True, "no_warnings": True, "skip_download": True, "extract_flat": True, "yes_playlist": True, "socket_timeout": 15}
+            with self.core.yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(u, download=False)
+            title = (info.get("title") or "Playlist").strip() if isinstance(info, dict) else "Playlist"
+            is_yt = platforms.is_youtube_url(u)
+            entries = []
+            for idx, e in enumerate((info or {}).get("entries") or []):
+                if not e:
+                    continue
+                eid = str(e.get("id") or f"e_{idx}")
+                eu = e.get("webpage_url") or e.get("url") or ""
+                if is_yt and not eu.startswith("http") and len(eid) == 11:
+                    eu = f"https://www.youtube.com/watch?v={eid}"
+                if not eu.startswith("http"):
+                    continue
+                et = (e.get("title") or f"Track {idx + 1}").strip()
+                if et.lower() in ("[deleted video]", "[private video]"):
+                    continue
+                entries.append({
+                    "id": eid,
+                    "title": et,
+                    "channel": (e.get("channel") or e.get("uploader") or "").strip(),
+                    "duration": int(e.get("duration") or 0),
+                    "url": eu,
+                })
+            return {"title": title, "entries": entries}
+        except Exception as e:
+            return {"title": "", "entries": [], "error": str(e)[:120]}
+
+    def trim_library_item(self, item_id, start_sec, end_sec):
+        """Cut an already-saved media file visually using FFmpeg without re-downloading (#3)."""
+        it = self.library.get(item_id)
+        if not it or not self.ffmpeg:
+            return {"ok": False, "error": t("cutter_err")}
+        src = it.get("path") or ""
+        if not src or not os.path.exists(src):
+            return {"ok": False, "error": t("cutter_err")}
+        start_s = max(0.0, float(start_sec or 0.0))
+        dur_s = max(1.0, float(end_sec or 10.0) - start_s)
+        ext = Path(src).suffix.lower() or (".mp3" if it.get("kind") == "audio" else ".mp4")
+        parent = os.path.dirname(src) or (self.s.get("folder") or self.core.DEFAULTS["folder"])
+        clean_stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", it.get("title") or Path(src).stem).strip(" .")[:90] or "clip"
+        out_path = os.path.join(parent, f"{clean_stem}_cut_{int(time.time()) % 10000}{ext}")
+
+        def _run_cut(reencode):
+            if os.path.exists(out_path):
+                try:
+                    os.remove(out_path)
+                except OSError:
+                    pass
+            cmd = [self.ffmpeg, "-y", "-v", "error", "-ss", f"{start_s:.2f}", "-i", src, "-t", f"{dur_s:.2f}"]
+            if not reencode:
+                cmd += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
+            elif it.get("kind") == "audio":
+                cmd += ["-vn", "-c:a", "libmp3lame" if ext == ".mp3" else "aac", "-q:a", "2"]
+            else:
+                cmd += ["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"]
+            cmd.append(out_path)
+            r = subprocess.run(cmd, capture_output=True, timeout=180, creationflags=NO_WINDOW)
+            return r.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 1024
+
+        ok = _run_cut(False) or _run_cut(True)
+        if not ok:
+            return {"ok": False, "error": t("cutter_err")}
+        info = {
+            "title": f"{it.get('title') or clean_stem} (Cut)",
+            "uploader": it.get("channel") or "",
+            "webpage_url": it.get("url"),
+            "platform": it.get("platform") or "device",
+        }
+        new_item = self.library.add_from_download(out_path, info, it.get("kind") or "audio", self.ffmpeg)
+        # Preserve original cover art thumbnail if newly trimmed clip didn't embed one
+        old_th = self.library.thumb_path(it)
+        if new_item and old_th and old_th.exists() and not self.library.thumb_path(new_item):
+            try:
+                dst_th = self.library.thumbs_dir / f"{new_item['id']}.jpg"
+                shutil.copy2(old_th, dst_th)
+                with self.library._lock:
+                    if new_item["id"] in self.library._by_id:
+                        self.library._by_id[new_item["id"]]["thumb"] = dst_th.name
+                        self.library._save_locked()
+            except OSError:
+                pass
+        self.emit("library", {"count": self.library.count()})
+        self.toast(t("cutter_saved"), "ok")
+        return {"ok": True, "item": self._ser_item(self.library.get(new_item["id"])) if new_item else None}
+
     # ------------------------------------------------------------ Library import helpers
     def _finish_import_report(self, added, skipped):
         self.lib_scanning = False
@@ -1614,7 +1805,8 @@ class DesktopController:
                     sort = (qs.get("sort") or ["newest"])[0]
                     pl_id = (qs.get("pl") or [None])[0]
                     src = (qs.get("source") or ["all"])[0]
-                    self._send_json(ctrl.list_library(kind, query, sort, pl_id, src))
+                    grp = (qs.get("group_by") or ["none"])[0]
+                    self._send_json(ctrl.list_library(kind, query, sort, pl_id, src, grp))
                     return
 
                 if path == "/api/lyrics":
@@ -1682,13 +1874,16 @@ class DesktopController:
 
                 if path.startswith("/appicon/"):
                     name = re.sub(r"[^a-z0-9_]", "", path[len("/appicon/"):].replace(".png", ""))
-                    cand = ctrl._res(f"icons/icon_{name}.png")
+                    cand = ctrl._res(f"icons/{name}.png")
+                    if not os.path.exists(cand):
+                        cand = ctrl._res(f"icons/icon_{name}.png")
                     if not os.path.exists(cand):
                         cand = ctrl._res("icon.png")
                     raw = Path(cand).read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
                     self.send_header("Content-Length", str(len(raw)))
+                    self.send_header("Cache-Control", "public, max-age=3600")
                     self.end_headers()
                     self.wfile.write(raw)
                     return
@@ -1728,6 +1923,31 @@ class DesktopController:
                         return
                     if path == "/api/download/start":
                         self._send_json(ctrl.start_download(body))
+                        return
+                    if path == "/api/playlist/inspect":
+                        self._send_json(ctrl.inspect_playlist(body.get("url", "")))
+                        return
+                    if path == "/api/download/playlist_batch":
+                        urls_b = [u for u in (body.get("urls") or []) if isinstance(u, str) and u.startswith("http")]
+                        if not urls_b:
+                            self._send_json({"error": t("playlist_pick_empty")})
+                            return
+                        p_b = dict(body)
+                        p_b["url"] = "\n".join(urls_b)
+                        p_b["playlist"] = False
+                        p_b["ignore_duplicate"] = True
+                        self._send_json(ctrl.start_download(p_b))
+                        return
+                    if path == "/api/library/trim":
+                        self._send_json(ctrl.trim_library_item(body.get("id"), body.get("start_sec", 0), body.get("end_sec", 15)))
+                        return
+                    if path == "/api/lyrics/offset":
+                        off = sn_lyrics.save_offset_ms(ctrl.core.APP_DIR, body.get("id", ""), body.get("offset_ms", 0))
+                        self._send_json({"offset_ms": off})
+                        return
+                    if path == "/api/lyrics/save":
+                        res_l = sn_lyrics.save_manual_lyrics(ctrl.core.APP_DIR, body.get("id", ""), body.get("text", ""))
+                        self._send_json(res_l)
                         return
                     if path == "/api/download/cancel":
                         ctrl.cancel_download()
@@ -1879,6 +2099,8 @@ class DesktopController:
                             if listen_sec > 0:
                                 it = ctrl.library.get(iid)
                                 ctrl.library.record_play_stats(it.get("channel") if it else "", listen_sec)
+                            if body.get("played"):
+                                ctrl.library.record_track_played(iid)
                         self._send_json({"ok": True})
                         return
                     if path == "/api/wifi/toggle":

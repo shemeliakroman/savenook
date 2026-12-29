@@ -1,5 +1,8 @@
 package com.shemeliak.ytdownloader
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -30,17 +33,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -151,8 +162,11 @@ fun CustomizationStudioScreen(
     BackHandler { onClose() }
     val context = LocalContext.current
     val uiShape = LocalUiShape.current
+    val uiStyle = LocalUiStyle.current
     var previewPlaying by remember { mutableStateOf(true) }
     var previewFraction by remember { mutableFloatStateOf(0.46f) }
+    var importCodeOpen by remember { mutableStateOf(false) }
+    var importCodeText by remember { mutableStateOf("") }
     val sampleItem = state.currentPlayerItem ?: state.libraryItems.firstOrNull { it.kind == "audio" } ?: state.libraryItems.firstOrNull()
     val sampleTitle = sampleItem?.title ?: "Midnight City (Live Mix)"
     val sampleSub = sampleItem?.channel?.ifBlank { "SaveNook · MP3 · 320 kbps" } ?: "SaveNook · MP3 · 320 kbps"
@@ -286,13 +300,18 @@ fun CustomizationStudioScreen(
                             }
                         }
 
-                        // Preview 1: Active Track Card in Library
+                        // Preview 1: Active Track Card in Library (responds live to Glass, Density, Cover Vinyl & Shape!)
+                        val prevVertPad = when (state.uiDensity) {
+                            "compact" -> 4.dp
+                            "spacious" -> 11.dp
+                            else -> 7.dp
+                        }
                         Surface(
                             shape = RoundedCornerShape(uiShape.card),
-                            color = if (isActiveFilled) Color.Transparent else palette.card,
+                            color = if (isActiveFilled) Color.Transparent else uiStyle.cardColor(palette),
                             border = BorderStroke(
                                 width = if (state.activeTrackStyle == "border") 1.5.dp else 1.dp,
-                                color = if (state.activeTrackStyle == "border") palette.accent else Color.White.copy(alpha = 0.22f),
+                                color = if (state.activeTrackStyle == "border") palette.accent else uiStyle.cardBorder(palette),
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -307,19 +326,20 @@ fun CustomizationStudioScreen(
                                     modifier = Modifier.matchParentSize(),
                                 )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = prevVertPad),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(
-                                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(uiShape.thumb)).background(Color(0xFF14141A)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (sampleThumb != null && File(sampleThumb).exists()) {
-                                            AsyncImage(model = File(sampleThumb), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                        } else {
-                                            Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
+                                    PlayerCoverArtwork(
+                                        thumbPath = sampleThumb,
+                                        title = sampleTitle,
+                                        coverStyle = state.coverStyle,
+                                        isPlaying = previewPlaying,
+                                        reducedMotion = state.reducedMotion,
+                                        accent = palette.accent,
+                                        glowColor = palette.accent,
+                                        standardCorner = uiShape.thumb,
+                                        modifier = Modifier.size(38.dp),
+                                    )
                                     Spacer(Modifier.width(9.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -555,7 +575,7 @@ fun CustomizationStudioScreen(
                     }
                 }
 
-                // Section 2b: UI Geometry — Rounded vs Square (Retro AIMP)
+                // Section 2b: UI Geometry — Rounded vs Square (Retro AIMP) + Glass Mode
                 StudioSectionCard(title = I18n.tr(state.lang, "ui_shape_label"), palette = palette) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
@@ -585,6 +605,105 @@ fun CustomizationStudioScreen(
                                         text = label,
                                         color = if (sel) palette.textPrimary else palette.textMuted,
                                         fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(uiShape.chip))
+                            .clickable { vm.toggleGlassMode() }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(I18n.tr(state.lang, "glass_mode_label"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(I18n.tr(state.lang, "glass_mode_sub"), color = palette.textMuted, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = state.glassMode,
+                            onCheckedChange = { vm.toggleGlassMode() },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = palette.accent),
+                        )
+                    }
+                }
+
+                // Section 2c: Cover Style (Standard / Spinning Vinyl / Borderless)
+                StudioSectionCard(title = I18n.tr(state.lang, "cover_style_label"), palette = palette) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "standard" to I18n.tr(state.lang, "cover_standard"),
+                            "vinyl" to I18n.tr(state.lang, "cover_vinyl"),
+                            "borderless" to I18n.tr(state.lang, "cover_borderless"),
+                        ).forEach { (key, label) ->
+                            val sel = state.coverStyle == key
+                            Surface(
+                                shape = RoundedCornerShape(uiShape.chip),
+                                color = if (sel) palette.accent else palette.inputBg,
+                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setCoverStyle(key) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)) {
+                                    Text(
+                                        text = label,
+                                        color = if (sel) Color.White else palette.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2d: Interface Font & Card Density
+                StudioSectionCard(title = I18n.tr(state.lang, "ui_font_label"), palette = palette) {
+                    StyleGrid2x2(
+                        options = listOf(
+                            "system" to I18n.tr(state.lang, "font_system"),
+                            "geometric" to I18n.tr(state.lang, "font_geometric"),
+                            "soft" to I18n.tr(state.lang, "font_soft"),
+                            "mono" to I18n.tr(state.lang, "font_mono"),
+                        ),
+                        selected = state.uiFont,
+                        palette = palette,
+                        onSelect = vm::setUiFont,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = I18n.tr(state.lang, "ui_density_label"),
+                        color = palette.textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "compact" to I18n.tr(state.lang, "density_compact"),
+                            "normal" to I18n.tr(state.lang, "density_normal"),
+                            "spacious" to I18n.tr(state.lang, "density_spacious"),
+                        ).forEach { (key, label) ->
+                            val sel = state.uiDensity == key
+                            Surface(
+                                shape = RoundedCornerShape(uiShape.chip),
+                                color = if (sel) palette.accent else palette.inputBg,
+                                border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setUiDensity(key) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)) {
+                                    Text(
+                                        text = label,
+                                        color = if (sel) Color.White else palette.textPrimary,
+                                        fontSize = 11.5.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -761,11 +880,42 @@ fun CustomizationStudioScreen(
                     }
                 }
 
-                // Section 8: Battery Saver / Reduced Motion
+                // Section 8: Share Studio Style Code (#9)
+                StudioSectionCard(title = I18n.tr(state.lang, "style_code_title"), palette = palette) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val code = vm.exportStyleCode()
+                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cb?.setPrimaryClip(ClipData.newPlainText("SaveNook Style", code))
+                                vm.showToast(I18n.tr(state.lang, "style_code_copied"))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                            shape = RoundedCornerShape(uiShape.chip),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(I18n.tr(state.lang, "style_code_copy"), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { importCodeText = ""; importCodeOpen = true },
+                            border = BorderStroke(1.dp, palette.cardBorder),
+                            shape = RoundedCornerShape(uiShape.chip),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(I18n.tr(state.lang, "style_code_import"), color = palette.textPrimary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                // Section 9: Battery Saver / Reduced Motion
                 Surface(
                     shape = RoundedCornerShape(uiShape.card),
-                    color = palette.card,
-                    border = BorderStroke(1.dp, palette.cardBorder),
+                    color = uiStyle.cardColor(palette),
+                    border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
@@ -793,6 +943,36 @@ fun CustomizationStudioScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+
+        if (importCodeOpen) {
+            AlertDialog(
+                onDismissRequest = { importCodeOpen = false },
+                containerColor = palette.card,
+                title = { Text(I18n.tr(state.lang, "style_code_import"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = importCodeText,
+                        onValueChange = { importCodeText = it },
+                        placeholder = { Text(I18n.tr(state.lang, "style_code_placeholder"), color = palette.textMuted, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (vm.importStyleCode(importCodeText)) importCodeOpen = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                    ) { Text(I18n.tr(state.lang, "style_code_apply"), color = Color.White, fontWeight = FontWeight.Bold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { importCodeOpen = false }) {
+                        Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -803,10 +983,11 @@ private fun StudioSectionCard(
     content: @Composable () -> Unit,
 ) {
     val uiShape = LocalUiShape.current
+    val uiStyle = LocalUiStyle.current
     Surface(
         shape = RoundedCornerShape(uiShape.card),
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.cardBorder),
+        color = uiStyle.cardColor(palette),
+        border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {

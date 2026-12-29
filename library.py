@@ -378,6 +378,8 @@ class Library:
                         it.setdefault("favorite", False)
                         it.setdefault("platform", "")
                         it.setdefault("fingerprint", "")
+                        it.setdefault("play_count", 0)
+                        it.setdefault("last_played_at", 0.0)
                         self.items.append(it)
                         self._by_id[it["id"]] = it
                 for pl in data.get("playlists") or []:
@@ -851,7 +853,16 @@ class Library:
             it = self._by_id.get(item_id)
             return dict(it) if it else None
 
-    def list_items(self, kind="all", query="", sort="newest", playlist_id=None, source="all"):
+    def record_track_played(self, item_id):
+        with self._lock:
+            it = self._by_id.get(item_id)
+            if not it:
+                return
+            it["play_count"] = int(it.get("play_count") or 0) + 1
+            it["last_played_at"] = time.time()
+            self._save_locked()
+
+    def list_items(self, kind="all", query="", sort="newest", playlist_id=None, source="all", group_by="none"):
         q = (query or "").strip().lower()
         with self._lock:
             pl_set = None
@@ -879,6 +890,17 @@ class Library:
                     continue
             it["exists"] = os.path.exists(it["path"])
             out.append(it)
+
+        if group_by == "recent":
+            rec = [x for x in out if float(x.get("last_played_at") or 0) > 0]
+            if rec:
+                rec.sort(key=lambda x: float(x.get("last_played_at") or 0), reverse=True)
+                return rec
+        elif group_by == "top":
+            top = [x for x in out if int(x.get("play_count") or 0) > 0]
+            if top:
+                top.sort(key=lambda x: int(x.get("play_count") or 0), reverse=True)
+                return top
 
         if sort == "oldest":
             out.sort(key=lambda x: x.get("added_at") or 0)

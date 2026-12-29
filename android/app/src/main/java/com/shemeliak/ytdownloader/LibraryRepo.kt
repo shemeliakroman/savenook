@@ -42,6 +42,9 @@ data class MediaItem(
     val lastPositionMs: Long = 0L,
     val favorite: Boolean = false,
     val fingerprint: String = "",
+    val playCount: Int = 0,
+    val lastPlayedAt: Long = 0L,
+    val folderName: String = "",
 )
 
 data class UserPlaylist(
@@ -225,6 +228,9 @@ class LibraryRepo private constructor(private val context: Context) {
                             lastPositionMs = o.optLong("lastPositionMs", 0L),
                             favorite = o.optBoolean("favorite", false),
                             fingerprint = o.optString("fingerprint", ""),
+                            playCount = o.optInt("playCount", 0),
+                            lastPlayedAt = o.optLong("lastPlayedAt", 0L),
+                            folderName = o.optString("folderName", ""),
                         )
                     )
                 }
@@ -315,6 +321,9 @@ class LibraryRepo private constructor(private val context: Context) {
                 if (it.lastPositionMs > 0L) o.put("lastPositionMs", it.lastPositionMs)
                 if (it.favorite) o.put("favorite", true)
                 if (it.fingerprint.isNotBlank()) o.put("fingerprint", it.fingerprint)
+                if (it.playCount > 0) o.put("playCount", it.playCount)
+                if (it.lastPlayedAt > 0L) o.put("lastPlayedAt", it.lastPlayedAt)
+                if (it.folderName.isNotBlank()) o.put("folderName", it.folderName)
                 arr.put(o)
             }
             root.put("items", arr)
@@ -735,6 +744,59 @@ class LibraryRepo private constructor(private val context: Context) {
         saveLocked()
     }
 
+    fun recordTrackPlayed(id: String) = synchronized(lock) {
+        val idx = items.indexOfFirst { it.id == id }
+        if (idx < 0) return@synchronized
+        val cur = items[idx]
+        items[idx] = cur.copy(
+            playCount = cur.playCount + 1,
+            lastPlayedAt = System.currentTimeMillis(),
+        )
+        saveLocked()
+    }
+
+    fun saveRingtoneFile(stagingFile: File, title: String): Uri? {
+        if (!stagingFile.exists() || stagingFile.length() <= 0L) return null
+        val extLow = stagingFile.extension.lowercase(Locale.ROOT).ifBlank { "mp3" }
+        val mime = mimeForExt(extLow, "audio")
+        val cleanName = title.replace(Regex("[<>:\"/\\\\|?*\\x00-\\x1f]"), "_").trim().take(70).ifBlank { "SaveNook_Ringtone" }
+        val fileName = "${cleanName}_${System.currentTimeMillis() % 10000}.$extLow"
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val cv = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.TITLE, cleanName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_RINGTONES + "/SaveNook")
+                    put(MediaStore.Audio.Media.IS_RINGTONE, true)
+                    put(MediaStore.Audio.Media.IS_MUSIC, false)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
+                resolver.openOutputStream(uri)?.use { out ->
+                    stagingFile.inputStream().use { ins -> ins.copyTo(out, 65536) }
+                }
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                uri
+            } else {
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_RINGTONES), "SaveNook").apply { mkdirs() }
+                val dest = File(dir, fileName)
+                stagingFile.copyTo(dest, overwrite = true)
+                val cv = ContentValues().apply {
+                    @Suppress("DEPRECATION")
+                    put(MediaStore.MediaColumns.DATA, dest.absolutePath)
+                    put(MediaStore.MediaColumns.TITLE, cleanName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.Audio.Media.IS_RINGTONE, true)
+                    put(MediaStore.Audio.Media.IS_MUSIC, false)
+                }
+                context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv)
+                    ?: Uri.fromFile(dest)
+            }
+        }.getOrNull()
+    }
+
     fun recordPlayStats(channel: String, seconds: Long) = synchronized(lock) {
         if (seconds <= 0L) return@synchronized
         listenSeconds += seconds
@@ -1138,6 +1200,7 @@ class LibraryRepo private constructor(private val context: Context) {
             exists = true,
             platform = platform,
             fingerprint = fp,
+            folderName = subfolder?.takeIf { it.isNotBlank() } ?: "SaveNook",
         )
         existsCache[finalUri] = true to System.currentTimeMillis()
         synchronized(lock) {
@@ -1214,6 +1277,7 @@ class LibraryRepo private constructor(private val context: Context) {
                 exists = true,
                 platform = "device",
                 fingerprint = fp,
+                folderName = root.name?.takeIf { it.isNotBlank() } ?: "Folder",
             )
             existsCache[uriStr] = true to System.currentTimeMillis()
             synchronized(lock) {
@@ -1433,6 +1497,7 @@ class LibraryRepo private constructor(private val context: Context) {
                             exists = true,
                             platform = "device",
                             fingerprint = fp,
+                            folderName = "Music",
                         )
                         existsCache[uriStr] = true to System.currentTimeMillis()
                         synchronized(lock) {
@@ -1519,6 +1584,7 @@ class LibraryRepo private constructor(private val context: Context) {
                             exists = true,
                             platform = "device",
                             fingerprint = fp,
+                            folderName = "Videos",
                         )
                         existsCache[uriStr] = true to System.currentTimeMillis()
                         synchronized(lock) {

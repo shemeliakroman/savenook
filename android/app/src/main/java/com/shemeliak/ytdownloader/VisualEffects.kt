@@ -21,12 +21,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -51,14 +57,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -115,6 +129,271 @@ data class UiShapeTokens(
 }
 
 val LocalUiShape = staticCompositionLocalOf { UiShapeTokens.Rounded }
+
+// ------------------------------------------------------------ Global UI Style Tokens (Glass / Font / Density / Cover)
+data class UiStyleTokens(
+    val glassMode: Boolean = false,
+    val uiFont: String = "system",
+    val uiDensity: String = "normal", // compact | normal | spacious
+    val coverStyle: String = "standard", // standard | vinyl | borderless
+) {
+    fun cardColor(palette: AppPalette): Color = if (glassMode) {
+        palette.card.copy(alpha = if (palette.isLight) 0.76f else 0.56f)
+    } else palette.card
+
+    fun cardBorder(palette: AppPalette): Color = if (glassMode) {
+        if (palette.isLight) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+    } else palette.cardBorder
+}
+
+val LocalUiStyle = staticCompositionLocalOf { UiStyleTokens() }
+
+fun typographyForUiFont(uiFont: String): Typography {
+    val ff = when (uiFont) {
+        "geometric" -> FontFamily.SansSerif
+        "soft" -> FontFamily.Serif
+        "mono" -> FontFamily.Monospace
+        else -> FontFamily.Default
+    }
+    val base = Typography()
+    val lsBoost = when (uiFont) {
+        "geometric" -> 0.35.sp
+        "mono" -> (-0.2).sp
+        else -> 0.sp
+    }
+    return base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = ff),
+        displayMedium = base.displayMedium.copy(fontFamily = ff),
+        displaySmall = base.displaySmall.copy(fontFamily = ff),
+        headlineLarge = base.headlineLarge.copy(fontFamily = ff),
+        headlineMedium = base.headlineMedium.copy(fontFamily = ff),
+        headlineSmall = base.headlineSmall.copy(fontFamily = ff),
+        titleLarge = base.titleLarge.copy(fontFamily = ff, letterSpacing = lsBoost),
+        titleMedium = base.titleMedium.copy(fontFamily = ff, letterSpacing = lsBoost),
+        titleSmall = base.titleSmall.copy(fontFamily = ff, letterSpacing = lsBoost),
+        bodyLarge = base.bodyLarge.copy(fontFamily = ff, letterSpacing = lsBoost),
+        bodyMedium = base.bodyMedium.copy(fontFamily = ff, letterSpacing = lsBoost),
+        bodySmall = base.bodySmall.copy(fontFamily = ff, letterSpacing = lsBoost),
+        labelLarge = base.labelLarge.copy(fontFamily = ff, letterSpacing = lsBoost),
+        labelMedium = base.labelMedium.copy(fontFamily = ff, letterSpacing = lsBoost),
+        labelSmall = base.labelSmall.copy(fontFamily = ff, letterSpacing = lsBoost),
+    )
+}
+
+/**
+ * Unified player artwork supporting 3 Studio styles:
+ *  - "standard": sleek framed artwork
+ *  - "vinyl": glossy circular spinning vinyl record (freezes cleanly at its angle when paused!)
+ *  - "borderless": edge-to-edge frameless artwork
+ */
+@Composable
+fun PlayerCoverArtwork(
+    thumbPath: String?,
+    title: String,
+    coverStyle: String,
+    isPlaying: Boolean,
+    reducedMotion: Boolean,
+    accent: Color,
+    glowColor: Color,
+    standardCorner: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val hasThumb = !thumbPath.isNullOrBlank() && File(thumbPath).exists()
+    if (coverStyle == "vinyl") {
+        var angleDeg by remember(thumbPath) { mutableFloatStateOf(0f) }
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var resumed by remember { mutableStateOf(true) }
+        DisposableEffect(lifecycleOwner) {
+            val obs = LifecycleEventObserver { _, ev ->
+                if (ev == Lifecycle.Event.ON_RESUME) resumed = true
+                else if (ev == Lifecycle.Event.ON_PAUSE) resumed = false
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        }
+        LaunchedEffect(isPlaying, reducedMotion, resumed) {
+            if (!isPlaying || reducedMotion || !resumed) return@LaunchedEffect
+            var prevNs = 0L
+            while (isActive) {
+                withFrameNanos { now ->
+                    if (prevNs != 0L) {
+                        val dt = ((now - prevNs) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                        angleDeg = (angleDeg + dt * 36f) % 360f
+                    }
+                    prevNs = now
+                }
+            }
+        }
+        Box(
+            modifier = modifier
+                .shadow(22.dp, CircleShape, ambientColor = glowColor, spotColor = glowColor)
+                .clip(CircleShape)
+                .background(Color(0xFF0E0E13))
+                .graphicsLayer { rotationZ = angleDeg },
+            contentAlignment = Alignment.Center,
+        ) {
+            // Outer dark vinyl disc with concentric shimmer grooves
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val r = size.minDimension / 2f
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(
+                    brush = Brush.sweepGradient(
+                        listOf(
+                            Color(0xFF1A1A22),
+                            Color(0xFF2D2D38),
+                            Color(0xFF121218),
+                            Color(0xFF2B2B36),
+                            Color(0xFF1A1A22),
+                        )
+                    ),
+                    radius = r,
+                    center = c,
+                )
+                for (ring in 1..6) {
+                    val rr = r * (0.72f + ring * 0.042f)
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.07f),
+                        radius = rr,
+                        center = c,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
+            }
+            // Inner circular album artwork label
+            Box(
+                modifier = Modifier
+                    .fillMaxSize(0.72f)
+                    .clip(CircleShape)
+                    .background(Color(0xFF23232B)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (hasThumb) {
+                    AsyncImage(
+                        model = File(thumbPath!!),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(64.dp))
+                }
+            }
+            // Realistic center spindle hole + chrome collar
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF121218))
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.28f),
+                        radius = size.minDimension / 2f - 1.dp.toPx(),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                }
+            }
+        }
+    } else {
+        val corner = if (coverStyle == "borderless") 4.dp else standardCorner
+        Box(
+            modifier = modifier
+                .then(
+                    if (coverStyle == "borderless") Modifier
+                    else Modifier.shadow(20.dp, RoundedCornerShape(corner), ambientColor = glowColor, spotColor = glowColor)
+                )
+                .clip(RoundedCornerShape(corner))
+                .background(Color(0xFF1E1E26)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hasThumb) {
+                AsyncImage(
+                    model = File(thumbPath!!),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(72.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Rich Markdown-to-AnnotatedString renderer for In-App Update changelog (v3.5.2 Fix #2).
+ * - Filters bilingual GitHub release notes to Ukrainian section for 'uk' and English section for all other languages.
+ * - Renders **bold** cleanly with zero raw asterisks, converts '- ' to '• ', strips '#' headers, backticks, and tables.
+ */
+fun buildRichChangelog(rawNotes: String, lang: String, boldColor: Color, mutedColor: Color): AnnotatedString {
+    val lines = rawNotes.lines()
+    val ukIdx = lines.indexOfFirst { it.contains("🇺🇦") || it.contains("Що нового", ignoreCase = true) }
+    val enIdx = lines.indexOfFirst { it.contains("🇬🇧") || it.contains("What's New", ignoreCase = true) }
+    val dlIdx = lines.indexOfFirst {
+        it.contains("Downloads", ignoreCase = true) && it.trim().startsWith("#") ||
+            it.contains("Завантаження", ignoreCase = true) && it.trim().startsWith("#")
+    }
+    val selectedLines = when {
+        ukIdx >= 0 && enIdx > ukIdx -> {
+            if (lang == "uk") lines.subList(ukIdx, enIdx)
+            else lines.subList(enIdx, if (dlIdx > enIdx) dlIdx else lines.size)
+        }
+        enIdx >= 0 && ukIdx > enIdx -> {
+            if (lang == "uk") lines.subList(ukIdx, if (dlIdx > ukIdx) dlIdx else lines.size)
+            else lines.subList(enIdx, ukIdx)
+        }
+        dlIdx > 0 -> lines.subList(0, dlIdx)
+        else -> lines
+    }
+
+    val cleaned = selectedLines.mapNotNull { raw ->
+        val t = raw.trim()
+        if (t.isBlank() || t.startsWith("|") || t.startsWith("---") || t.startsWith("```") || t.startsWith(">")) {
+            return@mapNotNull null
+        }
+        t
+    }
+
+    return buildAnnotatedString {
+        cleaned.forEachIndexed { idx, line ->
+            if (idx > 0) append("\n")
+            val isHeading = line.startsWith("#")
+            val stripped = line
+                .removePrefix("###").removePrefix("##").removePrefix("#").trim()
+                .replace("`", "")
+            val formatted = when {
+                stripped.startsWith("- ") -> "• " + stripped.removePrefix("- ").trim()
+                stripped.startsWith("* ") -> "• " + stripped.removePrefix("* ").trim()
+                else -> stripped
+            }
+            if (isHeading) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                    append(formatted.replace("**", ""))
+                }
+            } else {
+                // Parse inline **bold** segments cleanly without leaving stray '*'
+                var pos = 0
+                val boldRe = Regex("\\*\\*(.+?)\\*\\*")
+                for (m in boldRe.findAll(formatted)) {
+                    if (m.range.first > pos) {
+                        withStyle(SpanStyle(color = mutedColor)) {
+                            append(formatted.substring(pos, m.range.first).replace("*", ""))
+                        }
+                    }
+                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = boldColor)) {
+                        append(m.groupValues[1])
+                    }
+                    pos = m.range.last + 1
+                }
+                if (pos < formatted.length) {
+                    withStyle(SpanStyle(color = mutedColor)) {
+                        append(formatted.substring(pos).replace("*", ""))
+                    }
+                }
+            }
+        }
+    }
+}
 
 // ------------------------------------------------------------ Multi-color Artwork Palette Cache
 data class ArtworkColors(

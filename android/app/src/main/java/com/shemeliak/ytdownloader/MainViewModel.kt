@@ -3,8 +3,12 @@ package com.shemeliak.ytdownloader
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.util.Base64
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -15,6 +19,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -44,6 +49,10 @@ data class UiState(
     val playerBgStyle: String = "flow",      // flow | static | theme | dark
     val playerLayout: String = "classic",    // classic | deck | stream | immersive
     val uiShape: String = "rounded",         // rounded | square
+    val coverStyle: String = "standard",     // standard | vinyl | borderless
+    val glassMode: Boolean = false,
+    val uiFont: String = "system",           // system | geometric | soft | mono
+    val uiDensity: String = "normal",        // compact | normal | spacious
     val flowMotion: String = "playing",      // playing | always | off
     val seekbarStyle: String = "sleek",      // sleek | waveform | squiggly | slim
     val miniSeekbarStyle: String = "sleek",  // sleek | waveform | squiggly | slim
@@ -54,9 +63,36 @@ data class UiState(
     val gesturesEnabled: Boolean = true,
     val resumeEnabled: Boolean = true,
     val crossfadeSec: Int = 0,
+    val audioFxEnabled: Boolean = true,
+    val audioFxPreset: String = "normal",    // normal | slowed | nightcore | space8d | custom
+    val playbackPitch: Float = 1.0f,
+    val reverbPct: Int = 0,
     val eqPreset: String = "flat",
     val eqBands: List<Int> = listOf(0, 0, 0, 0, 0),
     val bassBoost: Int = 0,
+    val sleepFadeOut: Boolean = true,
+    val shakeToSkip: Boolean = false,
+    val shakeSensitivity: String = "med",    // low | med | high
+    val turboFragments: Int = 4,             // 1 | 4 | 8
+    val swipeActionsEnabled: Boolean = true,
+    val swipeLeftAction: String = "play_next", // play_next | favorite | playlist | off
+    val swipeRightAction: String = "playlist", // play_next | favorite | playlist | off
+    val floatingBtnEnabled: Boolean = false,
+    val floatingBtnAction: String = "sheet",   // sheet | audio | video
+    val floatingBtnAutohide: Boolean = true,
+    val overlayPermGranted: Boolean = false,
+    val accessibilityPermGranted: Boolean = false,
+    val libGroupBy: String = "none",           // none | folder | artist | recent | top
+    val playlistPickerOpen: Boolean = false,
+    val playlistPickerLoading: Boolean = false,
+    val playlistPickerTitle: String = "",
+    val playlistPickerEntries: List<PlaylistEntry> = emptyList(),
+    val playlistPickerSelected: Set<String> = emptySet(),
+    val playlistPickerAutoCreate: Boolean = true,
+    val cutterTarget: MediaItem? = null,
+    val cutterWaveform: List<Float> = emptyList(),
+    val cutterBusy: Boolean = false,
+    val lyricsEditorOpen: Boolean = false,
     val loudnorm: Boolean = false,
     val autoLyrics: Boolean = true,
     val cookiesLoaded: Boolean = false,
@@ -205,6 +241,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             playerBgStyle = prefs.getString("player_bg_style", "flow") ?: "flow",
             playerLayout = prefs.getString("player_layout", "classic") ?: "classic",
             uiShape = prefs.getString("ui_shape", "rounded") ?: "rounded",
+            coverStyle = prefs.getString("cover_style", "standard") ?: "standard",
+            glassMode = prefs.getBoolean("glass_mode", false),
+            uiFont = prefs.getString("ui_font", "system") ?: "system",
+            uiDensity = prefs.getString("ui_density", "normal") ?: "normal",
             flowMotion = prefs.getString("flow_motion", "playing") ?: "playing",
             seekbarStyle = prefs.getString("seekbar_style", "sleek") ?: "sleek",
             miniSeekbarStyle = prefs.getString("mini_seekbar_style", "sleek") ?: "sleek",
@@ -223,10 +263,27 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             h264Compat = prefs.getBoolean("compat", true),
             sponsorBlock = prefs.getBoolean("sponsorblock", false),
             crossfadeSec = prefs.getInt("crossfade_sec", 0),
+            audioFxEnabled = prefs.getBoolean("audio_fx_enabled", true),
+            audioFxPreset = prefs.getString("audio_fx_preset", "normal") ?: "normal",
+            playbackPitch = prefs.getFloat("audio_pitch", 1.0f).coerceIn(0.6f, 1.5f),
+            reverbPct = prefs.getInt("reverb_pct", 0).coerceIn(0, 100),
             eqPreset = prefs.getString("eq_preset", "flat") ?: "flat",
             eqBands = (prefs.getString("eq_bands", "0,0,0,0,0") ?: "0,0,0,0,0")
                 .split(",").mapNotNull { it.trim().toIntOrNull() }.let { if (it.size == 5) it else listOf(0, 0, 0, 0, 0) },
             bassBoost = prefs.getInt("bass_boost", 0),
+            sleepFadeOut = prefs.getBoolean("sleep_fade_out", true),
+            shakeToSkip = prefs.getBoolean("shake_to_skip", false),
+            shakeSensitivity = prefs.getString("shake_sensitivity", "med") ?: "med",
+            turboFragments = prefs.getInt("turbo_fragments", 4),
+            swipeActionsEnabled = prefs.getBoolean("swipe_actions_enabled", true),
+            swipeLeftAction = prefs.getString("swipe_left_action", "play_next") ?: "play_next",
+            swipeRightAction = prefs.getString("swipe_right_action", "playlist") ?: "playlist",
+            floatingBtnEnabled = prefs.getBoolean("floating_btn_enabled", false) && FloatingDownloadService.isRunning,
+            floatingBtnAction = prefs.getString("floating_btn_action", "sheet") ?: "sheet",
+            floatingBtnAutohide = prefs.getBoolean("floating_btn_autohide", true),
+            overlayPermGranted = Settings.canDrawOverlays(app),
+            accessibilityPermGranted = OneClickAccessibilityService.isEnabled(app),
+            libGroupBy = prefs.getString("lib_group_by", "none") ?: "none",
             loudnorm = prefs.getBoolean("loudnorm", false),
             autoLyrics = prefs.getBoolean("auto_lyrics", true),
             cookiesLoaded = File(app.filesDir, "cookies.txt").exists(),
@@ -312,6 +369,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 pendingRestoredAudio = false
                 crossfadeTriggeredFor = null
                 persistLastTrack(matched, 0L)
+                viewModelScope.launch(Dispatchers.IO) { libraryRepo.recordTrackPlayed(matched.id) }
+                SaveNookWidgetProvider.requestUpdate(app)
                 val dur = p.duration.takeIf { it > 0L } ?: (matched.durationSec * 1000L)
                 _ui.update {
                     it.copy(
@@ -372,8 +431,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     init {
         DownloadManager.ensureInit(app, libraryRepo)
-        // Apply persisted EQ & Bass Boost immediately on startup
-        AudioFxController.apply(_ui.value.eqBands.toIntArray(), _ui.value.bassBoost)
+        // Apply persisted Software DSP (EQ / Bass Boost / Reverb / 8D) immediately on startup
+        syncDspEngine()
+        if (prefs.getBoolean("floating_btn_enabled", false) && Settings.canDrawOverlays(app)) {
+            FloatingDownloadService.start(app)
+            _ui.update { it.copy(floatingBtnEnabled = true) }
+        }
         connectMediaSession()
 
         viewModelScope.launch {
@@ -423,11 +486,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                         lastSavedPosMs = pos
                         viewModelScope.launch(Dispatchers.IO) { libraryRepo.updatePosition(cur.id, pos, dur) }
                     }
-                    // Sleep timer countdown
+                    // Sleep timer countdown with optional smooth 10-second Fade-Out (#10)
                     val se = _ui.value.sleepEndMs
-                    if (se > 0L && System.currentTimeMillis() >= se) {
-                        _ui.update { it.copy(sleepEndMs = 0L) }
-                        p.pause()
+                    var sleepFadeVol = 1f
+                    if (se > 0L) {
+                        val remainSleep = se - System.currentTimeMillis()
+                        if (remainSleep <= 0L) {
+                            _ui.update { it.copy(sleepEndMs = 0L) }
+                            p.pause()
+                            p.volume = 1f
+                        } else if (_ui.value.sleepFadeOut && remainSleep <= 10_000L) {
+                            sleepFadeVol = (remainSleep.toFloat() / 10_000f).coerceIn(0.02f, 1f)
+                        }
                     }
                     // Listening statistics accumulator (15s flush)
                     listenAccumMs += 250L
@@ -439,23 +509,23 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     // Optional Crossfade volume ramp (only when crossfadeSec > 0 and not repeat-one)
                     val cfSec = _ui.value.crossfadeSec
                     val repMode = _ui.value.repeatMode
+                    var targetVol = sleepFadeVol
                     if (cur.kind == "audio" && cfSec > 0 && repMode != "one" && dur > (cfSec * 2_000L)) {
                         val remainMs = dur - pos
                         val cfMs = cfSec * 1_000L
-                        val targetVol = when {
+                        val cfVol = when {
                             remainMs in 1..cfMs -> (remainMs.toFloat() / cfMs.toFloat()).coerceIn(0.05f, 1f)
                             pos < cfMs -> (pos.toFloat() / cfMs.toFloat()).coerceIn(0.15f, 1f)
                             else -> 1f
                         }
-                        if (kotlin.math.abs(p.volume - targetVol) >= 0.04f) {
-                            p.volume = targetVol
-                        }
+                        targetVol = minOf(targetVol, cfVol)
                         if (remainMs in 1..350L && crossfadeTriggeredFor != cur.id && (_ui.value.autoNext || repMode == "all")) {
                             crossfadeTriggeredFor = cur.id
                             stepQueue(1, fromAutoNext = true)
                         }
-                    } else if (p.volume < 0.99f) {
-                        p.volume = 1f
+                    }
+                    if (kotlin.math.abs(p.volume - targetVol) >= 0.03f) {
+                        p.volume = targetVol
                     }
                     delay(250L)
                 } else {
@@ -917,11 +987,77 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (v == 0) mediaController?.volume = 1f
     }
 
+    @OptIn(UnstableApi::class)
+    private fun syncDspEngine() {
+        val s = _ui.value
+        AudioFxController.apply(
+            bandsDb = s.eqBands.toIntArray(),
+            bassBoostPct = s.bassBoost,
+            enabled = s.audioFxEnabled,
+            reverbPct = s.reverbPct,
+            space8d = (s.audioFxPreset == "space8d"),
+        )
+        applyPlaybackParams()
+    }
+
+    private fun applyPlaybackParams() {
+        val s = _ui.value
+        val pitch = if (s.audioFxEnabled) s.playbackPitch.coerceIn(0.6f, 1.5f) else 1.0f
+        mediaController?.playbackParameters = PlaybackParameters(s.playbackSpeed.coerceIn(0.5f, 2.0f), pitch)
+    }
+
+    fun toggleAudioFxEnabled() {
+        val next = !_ui.value.audioFxEnabled
+        prefs.edit().putBoolean("audio_fx_enabled", next).apply()
+        _ui.update { it.copy(audioFxEnabled = next) }
+        syncDspEngine()
+    }
+
+    fun setAudioFxPreset(preset: String) {
+        val (spd, pit, rev) = when (preset) {
+            "slowed" -> Triple(0.84f, 0.88f, 45)
+            "nightcore" -> Triple(1.22f, 1.20f, 0)
+            "space8d" -> Triple(1.0f, 1.0f, maxOf(_ui.value.reverbPct, 24))
+            else -> Triple(1.0f, 1.0f, 0)
+        }
+        prefs.edit()
+            .putBoolean("audio_fx_enabled", true)
+            .putString("audio_fx_preset", preset)
+            .putFloat("audio_pitch", pit)
+            .putInt("reverb_pct", rev)
+            .apply()
+        _ui.update {
+            it.copy(
+                audioFxEnabled = true,
+                audioFxPreset = preset,
+                playbackSpeed = spd,
+                playbackPitch = pit,
+                reverbPct = rev,
+            )
+        }
+        syncDspEngine()
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        val v = (kotlin.math.round(pitch.coerceIn(0.6f, 1.5f) * 20f) / 20f)
+        prefs.edit().putFloat("audio_pitch", v).putString("audio_fx_preset", "custom").apply()
+        _ui.update { it.copy(playbackPitch = v, audioFxPreset = "custom") }
+        applyPlaybackParams()
+    }
+
+    fun setReverbPct(pct: Int) {
+        val v = pct.coerceIn(0, 100)
+        prefs.edit().putInt("reverb_pct", v).apply()
+        _ui.update { it.copy(reverbPct = v) }
+        syncDspEngine()
+    }
+
+    @OptIn(UnstableApi::class)
     fun setEqPreset(preset: String) {
         val bands = AudioFxController.EQ_PRESETS[preset]?.toList() ?: _ui.value.eqBands
         prefs.edit().putString("eq_preset", preset).putString("eq_bands", bands.joinToString(",")).apply()
         _ui.update { it.copy(eqPreset = preset, eqBands = bands) }
-        AudioFxController.apply(bands.toIntArray(), _ui.value.bassBoost)
+        syncDspEngine()
     }
 
     fun setEqBand(index: Int, db: Int) {
@@ -930,14 +1066,315 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         next[index] = db.coerceIn(-12, 12)
         prefs.edit().putString("eq_preset", "custom").putString("eq_bands", next.joinToString(",")).apply()
         _ui.update { it.copy(eqPreset = "custom", eqBands = next) }
-        AudioFxController.apply(next.toIntArray(), _ui.value.bassBoost)
+        syncDspEngine()
     }
 
     fun setBassBoost(pct: Int) {
         val v = pct.coerceIn(0, 100)
         prefs.edit().putInt("bass_boost", v).apply()
         _ui.update { it.copy(bassBoost = v) }
-        AudioFxController.apply(_ui.value.eqBands.toIntArray(), v)
+        syncDspEngine()
+    }
+
+    fun toggleSleepFadeOut() {
+        val next = !_ui.value.sleepFadeOut
+        prefs.edit().putBoolean("sleep_fade_out", next).apply()
+        _ui.update { it.copy(sleepFadeOut = next) }
+    }
+
+    fun toggleShakeToSkip() {
+        val next = !_ui.value.shakeToSkip
+        prefs.edit().putBoolean("shake_to_skip", next).apply()
+        _ui.update { it.copy(shakeToSkip = next) }
+    }
+
+    fun setShakeSensitivity(level: String) {
+        if (level !in setOf("low", "med", "high")) return
+        prefs.edit().putString("shake_sensitivity", level).apply()
+        _ui.update { it.copy(shakeSensitivity = level) }
+    }
+
+    fun setTurboFragments(n: Int) {
+        val v = if (n in setOf(1, 4, 8)) n else 4
+        prefs.edit().putInt("turbo_fragments", v).apply()
+        _ui.update { it.copy(turboFragments = v) }
+    }
+
+    fun toggleSwipeActionsEnabled() {
+        val next = !_ui.value.swipeActionsEnabled
+        prefs.edit().putBoolean("swipe_actions_enabled", next).apply()
+        _ui.update { it.copy(swipeActionsEnabled = next) }
+    }
+
+    fun setSwipeLeftAction(act: String) {
+        if (act !in setOf("play_next", "favorite", "playlist", "off")) return
+        prefs.edit().putString("swipe_left_action", act).apply()
+        _ui.update { it.copy(swipeLeftAction = act) }
+    }
+
+    fun setSwipeRightAction(act: String) {
+        if (act !in setOf("play_next", "favorite", "playlist", "off")) return
+        prefs.edit().putString("swipe_right_action", act).apply()
+        _ui.update { it.copy(swipeRightAction = act) }
+    }
+
+    fun refreshFloatingPermissions() {
+        val ov = Settings.canDrawOverlays(app)
+        val a11y = OneClickAccessibilityService.isEnabled(app)
+        val running = FloatingDownloadService.isRunning
+        _ui.update {
+            it.copy(
+                overlayPermGranted = ov,
+                accessibilityPermGranted = a11y,
+                floatingBtnEnabled = running && ov,
+            )
+        }
+    }
+
+    fun setFloatingBtnEnabled(enable: Boolean): Boolean {
+        val ov = Settings.canDrawOverlays(app)
+        if (enable && !ov) {
+            refreshFloatingPermissions()
+            return false
+        }
+        prefs.edit().putBoolean("floating_btn_enabled", enable).apply()
+        if (enable) FloatingDownloadService.start(app) else FloatingDownloadService.stop(app)
+        _ui.update {
+            it.copy(
+                floatingBtnEnabled = enable,
+                overlayPermGranted = ov,
+                accessibilityPermGranted = OneClickAccessibilityService.isEnabled(app),
+            )
+        }
+        return true
+    }
+
+    fun setFloatingBtnAction(action: String) {
+        if (action !in setOf("sheet", "audio", "video")) return
+        prefs.edit().putString("floating_btn_action", action).apply()
+        _ui.update { it.copy(floatingBtnAction = action) }
+    }
+
+    fun toggleFloatingBtnAutohide() {
+        val next = !_ui.value.floatingBtnAutohide
+        prefs.edit().putBoolean("floating_btn_autohide", next).apply()
+        _ui.update { it.copy(floatingBtnAutohide = next) }
+    }
+
+    fun setLibGroupBy(group: String) {
+        if (group !in setOf("none", "folder", "artist", "recent", "top")) return
+        prefs.edit().putString("lib_group_by", group).apply()
+        _ui.update { it.copy(libGroupBy = group) }
+        reloadLibraryState()
+    }
+
+    fun showToast(msg: String) = _ui.update { it.copy(toastMessage = msg) }
+
+    // #5 Selective Playlist Picker
+    fun openPlaylistPicker(rawUrl: String) {
+        val url = extractUrls(rawUrl).firstOrNull() ?: return
+        _ui.update {
+            it.copy(
+                playlistPickerOpen = true,
+                playlistPickerLoading = true,
+                playlistPickerTitle = "",
+                playlistPickerEntries = emptyList(),
+                playlistPickerSelected = emptySet(),
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val (title, entries) = DownloadManager.inspectPlaylistEntries(url)
+            _ui.update {
+                it.copy(
+                    playlistPickerLoading = false,
+                    playlistPickerTitle = title,
+                    playlistPickerEntries = entries,
+                    playlistPickerSelected = entries.map { e -> e.id }.toSet(),
+                )
+            }
+        }
+    }
+
+    fun dismissPlaylistPicker() = _ui.update { it.copy(playlistPickerOpen = false) }
+
+    fun togglePlaylistPickerEntry(id: String) {
+        _ui.update { cur ->
+            val next = if (id in cur.playlistPickerSelected) cur.playlistPickerSelected - id else cur.playlistPickerSelected + id
+            cur.copy(playlistPickerSelected = next)
+        }
+    }
+
+    fun selectAllPlaylistPicker(selectAll: Boolean) {
+        _ui.update { cur ->
+            cur.copy(playlistPickerSelected = if (selectAll) cur.playlistPickerEntries.map { it.id }.toSet() else emptySet())
+        }
+    }
+
+    fun togglePlaylistPickerAutoCreate() {
+        _ui.update { it.copy(playlistPickerAutoCreate = !it.playlistPickerAutoCreate) }
+    }
+
+    fun downloadSelectedPlaylistEntries() {
+        val s = _ui.value
+        val chosen = s.playlistPickerEntries.filter { it.id in s.playlistPickerSelected }
+        if (chosen.isEmpty()) return
+        _ui.update { it.copy(playlistPickerOpen = false) }
+        val ckFile = File(app.filesDir, "cookies.txt")
+        val params = DownloadParams(
+            urls = chosen.map { it.url },
+            mode = s.mode,
+            videoFormat = s.videoFormat,
+            videoQuality = s.videoQuality,
+            audioFormat = s.audioFormat,
+            audioQuality = s.audioQuality,
+            embedThumbTags = s.embedThumbTags,
+            embedSubs = s.embedSubs,
+            wholePlaylist = false,
+            h264Compat = s.h264Compat,
+            lang = s.lang,
+            previewTitle = s.playlistPickerTitle.ifBlank { chosen.first().title },
+            previewChannel = "",
+            sponsorBlock = s.sponsorBlock,
+            loudnorm = s.loudnorm,
+            cookiesFilePath = if (ckFile.exists()) ckFile.absolutePath else null,
+            audioLang = s.audioLang,
+            subLang = s.subLang,
+            turboFragments = s.turboFragments,
+            createPlaylistName = if (s.playlistPickerAutoCreate) s.playlistPickerTitle.ifBlank { "Playlist" } else null,
+        )
+        val ok = DownloadManager.enqueueOrStart(app, params, s.wifiOnly, bypassWifi = false)
+        if (!ok) {
+            _ui.update { it.copy(wifiBlockedParams = params) }
+        }
+    }
+
+    // #3 Built-in Audio/Video Cutter + Set as Ringtone
+    fun openCutter(item: MediaItem) {
+        _ui.update {
+            it.copy(
+                cutterTarget = item,
+                cutterWaveform = WaveformRepo.placeholder(item.id),
+                cutterBusy = false,
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val wf = WaveformRepo.getWaveform(app, item)
+            _ui.update { cur -> if (cur.cutterTarget?.id == item.id) cur.copy(cutterWaveform = wf) else cur }
+        }
+    }
+
+    fun closeCutter() {
+        if (_ui.value.cutterBusy) return
+        _ui.update { it.copy(cutterTarget = null) }
+    }
+
+    fun runCutter(startSec: Float, endSec: Float, setAsRingtone: Boolean, onNeedWriteSettings: () -> Unit) {
+        val target = _ui.value.cutterTarget ?: return
+        if (_ui.value.cutterBusy) return
+        if (setAsRingtone && !Settings.System.canWrite(app)) {
+            _ui.update { it.copy(toastMessage = I18n.tr(it.lang, "ringtone_perm_needed")) }
+            onNeedWriteSettings()
+            return
+        }
+        _ui.update { it.copy(cutterBusy = true) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val (saved, ringUri) = DownloadManager.trimLocalMedia(app, target, startSec, endSec, setAsRingtone)
+            var msgKey = "cutter_err"
+            if (setAsRingtone && ringUri != null) {
+                val ok = runCatching {
+                    RingtoneManager.setActualDefaultRingtoneUri(app, RingtoneManager.TYPE_RINGTONE, ringUri)
+                    true
+                }.getOrDefault(false)
+                msgKey = if (ok) "ringtone_set_ok" else "cutter_err"
+            } else if (!setAsRingtone && saved != null) {
+                reloadLibraryState()
+                msgKey = "cutter_saved"
+            }
+            _ui.update {
+                it.copy(
+                    cutterBusy = false,
+                    cutterTarget = if (msgKey != "cutter_err") null else it.cutterTarget,
+                    toastMessage = I18n.tr(it.lang, msgKey),
+                )
+            }
+        }
+    }
+
+    // #7 Lyrics timing offset & manual editor
+    fun adjustLyricsOffset(deltaMs: Long) {
+        val item = _ui.value.currentPlayerItem ?: return
+        val next = (_ui.value.lyricsResult.offsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+        _ui.update { it.copy(lyricsResult = it.lyricsResult.copy(offsetMs = next)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            LyricsRepo.saveOffsetMs(app, item.id, next)
+        }
+    }
+
+    fun setLyricsEditorOpen(open: Boolean) = _ui.update { it.copy(lyricsEditorOpen = open) }
+
+    fun saveManualLyrics(rawText: String) {
+        val item = _ui.value.currentPlayerItem ?: return
+        _ui.update { it.copy(lyricsEditorOpen = false) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val updated = LyricsRepo.saveManualLyrics(app, item.id, rawText)
+            _ui.update {
+                if (it.currentPlayerItem?.id == item.id) {
+                    it.copy(lyricsResult = updated, toastMessage = I18n.tr(it.lang, "lyrics_saved"))
+                } else it
+            }
+        }
+    }
+
+    // #9 Share Studio Style Code (SN1-...) — cross-compatible between Android & Windows!
+    fun exportStyleCode(): String {
+        val s = _ui.value
+        val obj = JSONObject().apply {
+            put("v", 1)
+            put("t", s.themeId)
+            put("sh", s.uiShape)
+            put("g", if (s.glassMode) 1 else 0)
+            put("cv", s.coverStyle)
+            put("f", s.uiFont)
+            put("d", s.uiDensity)
+            put("pl", s.playerLayout)
+            put("pb", s.playerBgStyle)
+            put("at", s.activeTrackStyle)
+            put("mp", s.miniPlayerStyle)
+            put("sk", s.seekbarStyle)
+            put("ms", s.miniSeekbarStyle)
+            put("fm", s.flowMotion)
+        }
+        val b64 = Base64.encodeToString(
+            obj.toString().encodeToByteArray(),
+            Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
+        )
+        return "SN1-$b64"
+    }
+
+    fun importStyleCode(rawCode: String): Boolean {
+        val trimmed = rawCode.trim()
+        val payload = if (trimmed.startsWith("SN1-", ignoreCase = true)) trimmed.substring(4) else trimmed
+        return runCatching {
+            val json = JSONObject(String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
+            json.optString("t").takeIf { it.isNotBlank() }?.let { setTheme(it) }
+            json.optString("sh").takeIf { it in setOf("rounded", "square") }?.let { setUiShape(it) }
+            if (json.has("g")) setGlassMode(json.optInt("g", 0) == 1)
+            json.optString("cv").takeIf { it in setOf("standard", "vinyl", "borderless") }?.let { setCoverStyle(it) }
+            json.optString("f").takeIf { it in setOf("system", "geometric", "soft", "mono") }?.let { setUiFont(it) }
+            json.optString("d").takeIf { it in setOf("compact", "normal", "spacious") }?.let { setUiDensity(it) }
+            json.optString("pl").takeIf { it in setOf("classic", "deck", "stream", "immersive") }?.let { setPlayerLayout(it) }
+            json.optString("pb").takeIf { it in setOf("flow", "static", "theme", "dark") }?.let { setPlayerBgStyle(it) }
+            json.optString("at").takeIf { it in setOf("border", "theme_fill", "cover_fill", "cover_flow") }?.let { setActiveTrackStyle(it) }
+            json.optString("mp").takeIf { it in setOf("default", "theme_fill", "cover_fill", "cover_flow") }?.let { setMiniPlayerStyle(it) }
+            json.optString("sk").takeIf { it in setOf("sleek", "waveform", "squiggly", "slim") }?.let { setSeekbarStyle(it) }
+            json.optString("ms").takeIf { it in setOf("sleek", "waveform", "squiggly", "slim") }?.let { setMiniSeekbarStyle(it) }
+            json.optString("fm").takeIf { it in setOf("playing", "always", "off") }?.let { setFlowMotion(it) }
+            _ui.update { it.copy(toastMessage = I18n.tr(it.lang, "style_code_applied")) }
+            true
+        }.getOrElse {
+            _ui.update { it.copy(toastMessage = I18n.tr(it.lang, "style_code_invalid")) }
+            false
+        }
     }
 
     fun toggleLoudnorm() {
@@ -1040,6 +1477,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     },
                 )
             }
+            SaveNookWidgetProvider.requestUpdate(app)
             reloadLibraryState()
         }
     }
@@ -1248,6 +1686,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     fun setTheme(themeId: String) {
         prefs.edit().putString("theme", themeId).apply()
         _ui.update { it.copy(themeId = themeId) }
+        SaveNookWidgetProvider.requestUpdate(app)
+        if (FloatingDownloadService.isRunning) {
+            runCatching {
+                app.startService(android.content.Intent(app, FloatingDownloadService::class.java).apply {
+                    action = FloatingDownloadService.ACTION_REFRESH
+                })
+            }
+        }
     }
 
     fun setStudioOpen(open: Boolean) {
@@ -1282,6 +1728,32 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (shape !in setOf("rounded", "square")) return
         prefs.edit().putString("ui_shape", shape).apply()
         _ui.update { it.copy(uiShape = shape) }
+        SaveNookWidgetProvider.requestUpdate(app)
+    }
+
+    fun setCoverStyle(style: String) {
+        if (style !in setOf("standard", "vinyl", "borderless")) return
+        prefs.edit().putString("cover_style", style).apply()
+        _ui.update { it.copy(coverStyle = style) }
+    }
+
+    fun setGlassMode(enabled: Boolean) {
+        prefs.edit().putBoolean("glass_mode", enabled).apply()
+        _ui.update { it.copy(glassMode = enabled) }
+    }
+
+    fun toggleGlassMode() = setGlassMode(!_ui.value.glassMode)
+
+    fun setUiFont(font: String) {
+        if (font !in setOf("system", "geometric", "soft", "mono")) return
+        prefs.edit().putString("ui_font", font).apply()
+        _ui.update { it.copy(uiFont = font) }
+    }
+
+    fun setUiDensity(density: String) {
+        if (density !in setOf("compact", "normal", "spacious")) return
+        prefs.edit().putString("ui_density", density).apply()
+        _ui.update { it.copy(uiDensity = density) }
     }
 
     fun setFlowMotion(mode: String) {
@@ -1312,6 +1784,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("icon", iconId).apply()
         _ui.update { it.copy(iconId = iconId) }
         runCatching { AppIconManager.applyIcon(app, iconId) }
+        SaveNookWidgetProvider.requestUpdate(app)
+        if (FloatingDownloadService.isRunning) {
+            runCatching {
+                app.startService(android.content.Intent(app, FloatingDownloadService::class.java).apply {
+                    action = FloatingDownloadService.ACTION_REFRESH
+                })
+            }
+        }
     }
 
     fun toggleWifiOnly() {
@@ -1558,6 +2038,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             cookiesFilePath = if (ckFile.exists()) ckFile.absolutePath else null,
             audioLang = snap.audioLang,
             subLang = snap.subLang,
+            turboFragments = snap.turboFragments,
         )
         val ok = DownloadManager.enqueueOrStart(app, params, snap.wifiOnly, bypassWifi)
         if (!ok) {
@@ -1713,7 +2194,14 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             val s = _ui.value
             val f = if (s.libFilter == "playlists") "all" else s.libFilter
             val pid = if (s.libFilter == "playlists") s.activePlaylistId else null
-            val list = libraryRepo.listItems(f, s.libQuery, s.libSort, pid, s.libSource)
+            val rawList = libraryRepo.listItems(f, s.libQuery, s.libSort, pid, s.libSource)
+            val list = when (s.libGroupBy) {
+                "recent" -> rawList.filter { it.lastPlayedAt > 0L }.sortedByDescending { it.lastPlayedAt }
+                    .ifEmpty { rawList }
+                "top" -> rawList.filter { it.playCount > 0 }.sortedByDescending { it.playCount }
+                    .ifEmpty { rawList }
+                else -> rawList
+            }
             val total = libraryRepo.count()
             val bytes = list.sumOf { it.sizeBytes }
             val pls = libraryRepo.listPlaylists()
@@ -1858,6 +2346,8 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         lastPersistedTrackPosMs = resumeMs
         crossfadeTriggeredFor = null
         persistLastTrack(item, resumeMs)
+        viewModelScope.launch(Dispatchers.IO) { libraryRepo.recordTrackPlayed(item.id) }
+        SaveNookWidgetProvider.requestUpdate(app)
 
         _ui.update {
             it.copy(
@@ -1875,8 +2365,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val wantRepeat = toExoRepeatMode(cur.repeatMode)
         if (p.repeatMode != wantRepeat) p.repeatMode = wantRepeat
         if (p.shuffleModeEnabled != cur.shuffle) p.shuffleModeEnabled = cur.shuffle
-        if (kotlin.math.abs(p.playbackParameters.speed - _ui.value.playbackSpeed) > 0.01f) {
-            p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
+        val effPitch = if (_ui.value.audioFxEnabled) _ui.value.playbackPitch.coerceIn(0.6f, 1.5f) else 1.0f
+        if (kotlin.math.abs(p.playbackParameters.speed - _ui.value.playbackSpeed) > 0.01f ||
+            kotlin.math.abs(p.playbackParameters.pitch - effPitch) > 0.01f
+        ) {
+            p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed, effPitch)
         }
 
         // Fast path: if queue is unchanged and item is already in ExoPlayer, seek atomically (1 IPC, 0 rebuild lag!)
@@ -2030,8 +2523,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             val wantRepeat = toExoRepeatMode(s.repeatMode)
             if (p.repeatMode != wantRepeat) p.repeatMode = wantRepeat
             if (p.shuffleModeEnabled != s.shuffle) p.shuffleModeEnabled = s.shuffle
-            if (kotlin.math.abs(p.playbackParameters.speed - s.playbackSpeed) > 0.01f) {
-                p.playbackParameters = PlaybackParameters(s.playbackSpeed)
+            val effPitch = if (s.audioFxEnabled) s.playbackPitch.coerceIn(0.6f, 1.5f) else 1.0f
+            if (kotlin.math.abs(p.playbackParameters.speed - s.playbackSpeed) > 0.01f ||
+                kotlin.math.abs(p.playbackParameters.pitch - effPitch) > 0.01f
+            ) {
+                p.playbackParameters = PlaybackParameters(s.playbackSpeed, effPitch)
             }
             p.setMediaItems(q.map { buildExoItem(it) }, startIdx, startMs)
             p.prepare()
@@ -2128,18 +2624,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         p.volume = 1f
         p.setMediaItems(q.map { buildExoItem(it) }, nextIdx, 0L)
         p.prepare()
-        p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed)
+        val effPitch = if (_ui.value.audioFxEnabled) _ui.value.playbackPitch.coerceIn(0.6f, 1.5f) else 1.0f
+        p.playbackParameters = PlaybackParameters(_ui.value.playbackSpeed, effPitch)
         p.play()
         if (nextItem.kind == "audio" && s.autoLyrics) loadLyricsForCurrent(force = false)
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        mediaController?.playbackParameters = PlaybackParameters(speed)
         _ui.update { it.copy(playbackSpeed = speed) }
+        applyPlaybackParams()
     }
 
     fun setTemporarySpeed(speed: Float) {
-        mediaController?.playbackParameters = PlaybackParameters(speed)
+        val pitch = if (_ui.value.audioFxEnabled) _ui.value.playbackPitch.coerceIn(0.6f, 1.5f) else 1.0f
+        mediaController?.playbackParameters = PlaybackParameters(speed, pitch)
     }
 
     fun toggleSubtitles() {

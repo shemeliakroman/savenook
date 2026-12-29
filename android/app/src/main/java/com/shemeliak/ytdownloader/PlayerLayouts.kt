@@ -228,7 +228,7 @@ fun DeckAudioPlayerLayout(
                 }
             }
 
-            // Center framed artwork card (clean Crop with zero dark/grey letterbox strips!)
+            // Center artwork card (supports Standard / Spinning Vinyl / Borderless Studio cover styles!)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -237,30 +237,23 @@ fun DeckAudioPlayerLayout(
                 contentAlignment = Alignment.Center,
             ) {
                 val deckArtCorner = if (uiShape.isSquare) 2.dp else 12.dp
-                Box(
+                PlayerCoverArtwork(
+                    thumbPath = item.thumbPath,
+                    title = item.title,
+                    coverStyle = state.coverStyle,
+                    isPlaying = state.isPlaying,
+                    reducedMotion = state.reducedMotion,
+                    accent = seekAccent,
+                    glowColor = Color.Black,
+                    standardCorner = deckArtCorner,
                     modifier = Modifier
-                        .fillMaxWidth(0.86f)
-                        .aspectRatio(1.08f)
+                        .fillMaxWidth(if (state.coverStyle == "borderless") 0.96f else 0.84f)
+                        .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = animSwipeX * 0.55f
                             alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
-                        }
-                        .shadow(18.dp, RoundedCornerShape(deckArtCorner), ambientColor = Color.Black, spotColor = Color.Black)
-                        .clip(RoundedCornerShape(deckArtCorner))
-                        .background(Color.Black.copy(alpha = 0.34f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                        AsyncImage(
-                            model = File(item.thumbPath),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = seekAccent, modifier = Modifier.size(72.dp))
-                    }
-                }
+                        },
+                )
             }
 
             // Symmetric [Bookmark] | Title / Artist / Format | [More] row
@@ -555,6 +548,8 @@ fun StreamAudioPlayerLayout(
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onLoadLyrics: () -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit = {},
+    onOpenLyricsEditor: () -> Unit = {},
     onOpenEq: () -> Unit,
     onOpenQueue: () -> Unit,
     onSetSleep: (Int, Boolean) -> Unit,
@@ -673,69 +668,85 @@ fun StreamAudioPlayerLayout(
             contentAlignment = Alignment.Center,
         ) {
             if (!showInlineLyrics) {
-                Box(
+                PlayerCoverArtwork(
+                    thumbPath = item.thumbPath,
+                    title = item.title,
+                    coverStyle = state.coverStyle,
+                    isPlaying = state.isPlaying,
+                    reducedMotion = state.reducedMotion,
+                    accent = accent,
+                    glowColor = accent,
+                    standardCorner = if (uiShape.isSquare) 2.dp else 14.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth(if (state.coverStyle == "vinyl") 0.88f else 1f)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = animSwipeX * 0.55f
                             alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
                         }
-                        .clip(RoundedCornerShape(if (uiShape.isSquare) 2.dp else 14.dp))
-                        .background(Color(0xFF1A1A22))
                         .pointerInput(item.id) { detectTapGestures(onTap = { onTogglePlayPause() }) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (item.thumbPath != null && File(item.thumbPath).exists()) {
-                        AsyncImage(
-                            model = File(item.thumbPath),
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = accent, modifier = Modifier.size(84.dp))
-                    }
-                }
+                )
             } else {
-                // Inline synced lyrics panel right inside Stream center!
+                // Inline synced lyrics panel right inside Stream center (with -0.5s / +0.5s sync & Edit!)
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color.Black.copy(alpha = 0.42f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    shape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 16.dp),
+                    color = Color.Black.copy(alpha = 0.44f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     val res = state.lyricsResult
-                    Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                        when {
-                            state.lyricsLoading -> Text(I18n.tr(state.lang, "lyrics_loading"), color = Color(0xFFB4B4C2), modifier = Modifier.align(Alignment.Center))
-                            res.lines.isNotEmpty() -> {
-                                val activeIdx = res.lines.indexOfLast { it.timeMs <= state.positionMs + 200L }
-                                val ls = rememberLazyListState()
-                                LaunchedEffect(activeIdx) {
-                                    if (activeIdx >= 0) runCatching { ls.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+                    Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Surface(shape = RoundedCornerShape(6.dp), color = Color.White.copy(alpha = 0.14f), onClick = { onAdjustLyricsOffset(-500L) }) {
+                                    Text("-0.5s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
                                 }
-                                LazyColumn(state = ls, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    itemsIndexed(res.lines) { i, line ->
-                                        val act = i == activeIdx
-                                        Text(
-                                            text = line.text.ifBlank { "♪" },
-                                            color = if (act) Color.White else Color.White.copy(alpha = 0.50f),
-                                            fontSize = if (act) 18.sp else 14.5.sp,
-                                            fontWeight = if (act) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { onSeekTo(line.timeMs) }
-                                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                                        )
+                                val secOff = res.offsetMs / 1000.0
+                                Text(String.format(Locale.US, "%+.1fs", secOff), color = Color(0xFFD0D0DC), fontSize = 11.sp)
+                                Surface(shape = RoundedCornerShape(6.dp), color = Color.White.copy(alpha = 0.14f), onClick = { onAdjustLyricsOffset(500L) }) {
+                                    Text("+0.5s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                                }
+                            }
+                            Surface(shape = RoundedCornerShape(6.dp), color = accent.copy(alpha = 0.28f), onClick = onOpenLyricsEditor) {
+                                Text(I18n.tr(state.lang, "lyrics_edit"), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            when {
+                                state.lyricsLoading -> Text(I18n.tr(state.lang, "lyrics_loading"), color = Color(0xFFB4B4C2), modifier = Modifier.align(Alignment.Center))
+                                res.lines.isNotEmpty() -> {
+                                    val effPos = (state.positionMs + res.offsetMs).coerceAtLeast(0L)
+                                    val activeIdx = res.lines.indexOfLast { it.timeMs <= effPos + 200L }
+                                    val ls = rememberLazyListState()
+                                    LaunchedEffect(activeIdx) {
+                                        if (activeIdx >= 0) runCatching { ls.animateScrollToItem((activeIdx - 2).coerceAtLeast(0)) }
+                                    }
+                                    LazyColumn(state = ls, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        itemsIndexed(res.lines) { i, line ->
+                                            val act = i == activeIdx
+                                            Text(
+                                                text = line.text.ifBlank { "♪" },
+                                                color = if (act) Color.White else Color.White.copy(alpha = 0.50f),
+                                                fontSize = if (act) 18.sp else 14.5.sp,
+                                                fontWeight = if (act) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onSeekTo((line.timeMs - res.offsetMs).coerceAtLeast(0L)) }
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                            )
+                                        }
                                     }
                                 }
+                                res.plain.isNotBlank() -> LazyColumn {
+                                    item { Text(res.plain, color = Color(0xFFE0E0E8), fontSize = 14.5.sp, lineHeight = 22.sp) }
+                                }
+                                else -> Text(I18n.tr(state.lang, "lyrics_not_found"), color = Color(0xFFB4B4C2), modifier = Modifier.align(Alignment.Center))
                             }
-                            res.plain.isNotBlank() -> LazyColumn {
-                                item { Text(res.plain, color = Color(0xFFE0E0E8), fontSize = 14.5.sp, lineHeight = 22.sp) }
-                            }
-                            else -> Text(I18n.tr(state.lang, "lyrics_not_found"), color = Color(0xFFB4B4C2), modifier = Modifier.align(Alignment.Center))
                         }
                     }
                 }

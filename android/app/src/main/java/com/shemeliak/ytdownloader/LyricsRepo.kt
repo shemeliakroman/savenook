@@ -15,12 +15,14 @@ data class LyricsResult(
     val lines: List<LyricLine> = emptyList(),
     val plain: String = "",
     val cached: Boolean = false,
+    val offsetMs: Long = 0L,
+    val rawText: String = "",
 )
 
 object LyricsRepo {
     private val LRC_TIME_RE = Regex("\\[(\\d{1,2}):(\\d{2})(?:[.:](\\d{1,3}))?]")
     private val TOPIC_SUFFIX_RE = Regex("\\s*(?:-|–|—)?\\s*topic$", RegexOption.IGNORE_CASE)
-    private const val UA = "SaveNook/3.1.0 (https://github.com/shemeliakroman/savenook)"
+    private const val UA = "SaveNook/3.6.0 (https://github.com/shemeliakroman/savenook)"
 
     fun parseLrc(raw: String): List<LyricLine> {
         val out = mutableListOf<LyricLine>()
@@ -46,6 +48,38 @@ object LyricsRepo {
 
     private fun dir(context: Context): File = File(context.filesDir, "lyrics").apply { mkdirs() }
 
+    fun getOffsetMs(context: Context, itemId: String): Long {
+        val f = File(dir(context), "$itemId.offset")
+        return if (f.exists()) runCatching { f.readText(Charsets.UTF_8).trim().toLong() }.getOrDefault(0L) else 0L
+    }
+
+    fun saveOffsetMs(context: Context, itemId: String, offsetMs: Long) {
+        val clamped = offsetMs.coerceIn(-30_000L, 30_000L)
+        runCatching { File(dir(context), "$itemId.offset").writeText(clamped.toString(), Charsets.UTF_8) }
+    }
+
+    fun saveManualLyrics(context: Context, itemId: String, text: String): LyricsResult {
+        val clean = text.trim()
+        val lrcFile = File(dir(context), "$itemId.lrc")
+        val txtFile = File(dir(context), "$itemId.txt")
+        val offset = getOffsetMs(context, itemId)
+        if (clean.isBlank()) {
+            runCatching { lrcFile.delete() }
+            runCatching { txtFile.delete() }
+            return LyricsResult(offsetMs = offset)
+        }
+        val parsed = parseLrc(clean)
+        return if (parsed.isNotEmpty()) {
+            runCatching { lrcFile.writeText(clean, Charsets.UTF_8) }
+            runCatching { txtFile.delete() }
+            LyricsResult(lines = parsed, plain = "", cached = true, offsetMs = offset, rawText = clean)
+        } else {
+            runCatching { txtFile.writeText(clean, Charsets.UTF_8) }
+            runCatching { lrcFile.delete() }
+            LyricsResult(lines = emptyList(), plain = clean, cached = true, offsetMs = offset, rawText = clean)
+        }
+    }
+
     private fun httpGet(url: String): String {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 7000
@@ -58,15 +92,16 @@ object LyricsRepo {
     fun getLyrics(context: Context, item: MediaItem, fetchOnline: Boolean = true): LyricsResult {
         val lrcFile = File(dir(context), "${item.id}.lrc")
         val txtFile = File(dir(context), "${item.id}.txt")
+        val offset = getOffsetMs(context, item.id)
         if (lrcFile.exists()) {
             val raw = runCatching { lrcFile.readText(Charsets.UTF_8) }.getOrDefault("")
-            if (raw.isNotBlank()) return LyricsResult(parseLrc(raw), "", cached = true)
+            if (raw.isNotBlank()) return LyricsResult(parseLrc(raw), "", cached = true, offsetMs = offset, rawText = raw)
         }
         if (txtFile.exists()) {
             val raw = runCatching { txtFile.readText(Charsets.UTF_8) }.getOrDefault("")
-            if (raw.isNotBlank()) return LyricsResult(emptyList(), raw, cached = true)
+            if (raw.isNotBlank()) return LyricsResult(emptyList(), raw, cached = true, offsetMs = offset, rawText = raw)
         }
-        if (!fetchOnline) return LyricsResult()
+        if (!fetchOnline) return LyricsResult(offsetMs = offset)
 
         var title = PlatformResolver.stripTitleJunk(item.title)
         var artist = PlatformResolver.stripTitleJunk(item.channel)
@@ -78,7 +113,7 @@ object LyricsRepo {
             artist = parts[0].replace(TOPIC_SUFFIX_RE, "").trim()
             title = parts[1].trim()
         }
-        if (title.isBlank()) return LyricsResult()
+        if (title.isBlank()) return LyricsResult(offsetMs = offset)
 
         var obj: JSONObject? = null
         if (artist.isNotBlank()) {
@@ -112,17 +147,17 @@ object LyricsRepo {
                 obj = best
             }
         }
-        if (obj == null) return LyricsResult()
+        if (obj == null) return LyricsResult(offsetMs = offset)
         val synced = obj.optString("syncedLyrics", "").trim()
         val plain = obj.optString("plainLyrics", "").trim()
         if (synced.isNotBlank()) {
             runCatching { lrcFile.writeText(synced, Charsets.UTF_8) }
-            return LyricsResult(parseLrc(synced), plain, cached = false)
+            return LyricsResult(parseLrc(synced), plain, cached = false, offsetMs = offset, rawText = synced)
         }
         if (plain.isNotBlank()) {
             runCatching { txtFile.writeText(plain, Charsets.UTF_8) }
-            return LyricsResult(emptyList(), plain, cached = false)
+            return LyricsResult(emptyList(), plain, cached = false, offsetMs = offset, rawText = plain)
         }
-        return LyricsResult()
+        return LyricsResult(offsetMs = offset)
     }
 }

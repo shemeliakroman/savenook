@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.ColorDrawable
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,11 +40,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +59,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -81,12 +88,14 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -96,6 +105,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
@@ -103,9 +113,11 @@ import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
@@ -167,6 +179,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -196,6 +211,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 private const val KOFI_URL = "https://ko-fi.com/romashka12"
 
@@ -279,8 +295,54 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            MaterialTheme(colorScheme = scheme) {
-            CompositionLocalProvider(LocalUiShape provides UiShapeTokens.forMode(state.uiShape)) {
+            // Shake-to-Skip Accelerometer listener (#10) — strictly opt-in & configurable sensitivity!
+            DisposableEffect(state.shakeToSkip, state.shakeSensitivity) {
+                if (!state.shakeToSkip) {
+                    onDispose {}
+                } else {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                    val threshold = when (state.shakeSensitivity) {
+                        "low" -> 17.5f
+                        "high" -> 9.5f
+                        else -> 13.0f
+                    }
+                    var lastShakeMs = 0L
+                    val listener = object : SensorEventListener {
+                        override fun onSensorChanged(ev: SensorEvent) {
+                            val x = ev.values[0]
+                            val y = ev.values[1]
+                            val z = ev.values[2]
+                            val mag = sqrt(x * x + y * y + z * z)
+                            val net = abs(mag - SensorManager.GRAVITY_EARTH)
+                            val now = System.currentTimeMillis()
+                            if (net >= threshold && now - lastShakeMs >= 1300L && vm.ui.value.isPlaying) {
+                                lastShakeMs = now
+                                vm.stepQueue(1)
+                            }
+                        }
+
+                        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                    }
+                    if (sm != null && accel != null) {
+                        sm.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+                    }
+                    onDispose {
+                        if (sm != null) runCatching { sm.unregisterListener(listener) }
+                    }
+                }
+            }
+
+            MaterialTheme(colorScheme = scheme, typography = typographyForUiFont(state.uiFont)) {
+            CompositionLocalProvider(
+                LocalUiShape provides UiShapeTokens.forMode(state.uiShape),
+                LocalUiStyle provides UiStyleTokens(
+                    glassMode = state.glassMode,
+                    uiFont = state.uiFont,
+                    uiDensity = state.uiDensity,
+                    coverStyle = state.coverStyle,
+                ),
+            ) {
                 val uiShape = LocalUiShape.current
                 val folderPicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree()
@@ -734,6 +796,14 @@ class MainActivity : ComponentActivity() {
                             onCycleRepeat = vm::cycleRepeatMode,
                             onSetSleep = vm::setSleepTimer,
                             onLoadLyrics = { vm.loadLyricsForCurrent(force = true) },
+                            onAdjustLyricsOffset = vm::adjustLyricsOffset,
+                            onOpenLyricsEditor = { vm.setLyricsEditorOpen(true) },
+                            onCloseLyricsEditor = { vm.setLyricsEditorOpen(false) },
+                            onSaveManualLyrics = vm::saveManualLyrics,
+                            onToggleAudioFxEnabled = vm::toggleAudioFxEnabled,
+                            onSelectAudioFxPreset = vm::setAudioFxPreset,
+                            onSetPitch = vm::setPlaybackPitch,
+                            onSetReverb = vm::setReverbPct,
                             onSelectEqPreset = vm::setEqPreset,
                             onSetEqBand = vm::setEqBand,
                             onSetBassBoost = vm::setBassBoost,
@@ -771,29 +841,29 @@ class MainActivity : ComponentActivity() {
                                         fontWeight = FontWeight.Medium,
                                     )
                                     if (state.appUpdateNotes.isNotBlank() && !state.appUpdateDownloading) {
-                                        val cleanNotes = remember(state.appUpdateNotes) {
-                                            state.appUpdateNotes
-                                                .lines()
-                                                .map { it.trim().removePrefix("#").removePrefix("#").removePrefix("#").trim() }
-                                                .filter { it.isNotBlank() && !it.startsWith("|") && !it.startsWith("---") }
-                                                .take(8)
-                                                .joinToString("\n")
+                                        val richNotes = remember(state.appUpdateNotes, state.lang, palette.textPrimary, palette.textMuted) {
+                                            buildRichChangelog(state.appUpdateNotes, state.lang, palette.textPrimary, palette.textMuted)
                                         }
-                                        if (cleanNotes.isNotBlank()) {
+                                        if (richNotes.isNotEmpty()) {
                                             Surface(
-                                                shape = RoundedCornerShape(10.dp),
+                                                shape = RoundedCornerShape(uiShape.chip),
                                                 color = palette.inputBg,
+                                                border = BorderStroke(1.dp, palette.cardBorder),
                                                 modifier = Modifier.fillMaxWidth(),
                                             ) {
-                                                Text(
-                                                    text = cleanNotes,
-                                                    color = palette.textMuted,
-                                                    fontSize = 11.5.sp,
-                                                    lineHeight = 16.sp,
-                                                    maxLines = 8,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(10.dp),
-                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(max = 230.dp)
+                                                        .verticalScroll(rememberScrollState())
+                                                        .padding(11.dp),
+                                                ) {
+                                                    Text(
+                                                        text = richNotes,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 17.5.sp,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -938,6 +1008,238 @@ class MainActivity : ComponentActivity() {
                                     Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
                                 }
                             }
+                        )
+                    }
+
+                    // #5 Selective Playlist Picker Dialog
+                    if (state.playlistPickerOpen) {
+                        AlertDialog(
+                            onDismissRequest = vm::dismissPlaylistPicker,
+                            containerColor = palette.card,
+                            title = {
+                                Column {
+                                    Text(
+                                        text = state.playlistPickerTitle.ifBlank { I18n.tr(state.lang, "playlist_pick_title") },
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!state.playlistPickerLoading && state.playlistPickerEntries.isNotEmpty()) {
+                                        Text(
+                                            text = "${state.playlistPickerSelected.size} / ${state.playlistPickerEntries.size}",
+                                            color = palette.textMuted,
+                                            fontSize = 11.5.sp,
+                                        )
+                                    }
+                                }
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    when {
+                                        state.playlistPickerLoading -> {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
+                                                Spacer(Modifier.width(10.dp))
+                                                Text(I18n.tr(state.lang, "playlist_pick_loading"), color = palette.textMuted, fontSize = 13.sp)
+                                            }
+                                        }
+                                        state.playlistPickerEntries.isEmpty() -> {
+                                            Text(I18n.tr(state.lang, "playlist_pick_empty"), color = palette.textMuted, fontSize = 13.sp)
+                                        }
+                                        else -> {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                val allSel = state.playlistPickerSelected.size == state.playlistPickerEntries.size
+                                                TextButton(
+                                                    onClick = { vm.selectAllPlaylistPicker(!allSel) },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                                ) {
+                                                    Text(
+                                                        I18n.tr(state.lang, if (allSel) "playlist_deselect_all" else "playlist_select_all"),
+                                                        color = palette.accent,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                            }
+                                            LazyColumn(
+                                                modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                            ) {
+                                                items(state.playlistPickerEntries, key = { it.id }) { entry ->
+                                                    val checked = entry.id in state.playlistPickerSelected
+                                                    Surface(
+                                                        shape = RoundedCornerShape(uiShape.chip),
+                                                        color = if (checked) palette.accent.copy(alpha = 0.14f) else palette.inputBg,
+                                                        border = BorderStroke(1.dp, if (checked) palette.accent else palette.cardBorder),
+                                                        onClick = { vm.togglePlaylistPickerEntry(entry.id) },
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                                                contentDescription = null,
+                                                                tint = if (checked) palette.accent else palette.textMuted,
+                                                                modifier = Modifier.size(20.dp),
+                                                            )
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Text(entry.title, color = palette.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                                val m = listOfNotNull(
+                                                                    entry.channel.takeIf { it.isNotBlank() },
+                                                                    entry.durationSec.takeIf { it > 0L }?.let { MainViewModel.formatDuration(it) },
+                                                                ).joinToString(" · ")
+                                                                if (m.isNotBlank()) Text(m, color = palette.textMuted, fontSize = 10.5.sp, maxLines = 1)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            SettingsSwitchRow(
+                                                label = I18n.tr(state.lang, "playlist_auto_create"),
+                                                checked = state.playlistPickerAutoCreate,
+                                                palette = palette,
+                                                onToggle = vm::togglePlaylistPickerAutoCreate,
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                if (!state.playlistPickerLoading && state.playlistPickerSelected.isNotEmpty()) {
+                                    Button(
+                                        onClick = vm::downloadSelectedPlaylistEntries,
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                    ) {
+                                        Text(
+                                            I18n.tr(state.lang, "playlist_dl_selected", "n" to state.playlistPickerSelected.size),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = vm::dismissPlaylistPicker) {
+                                    Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
+                                }
+                            },
+                        )
+                    }
+
+                    // #3 Built-in Audio/Video Cutter + Set as Ringtone Dialog
+                    state.cutterTarget?.let { target ->
+                        val maxSec = target.durationSec.coerceAtLeast(5L).toFloat()
+                        var startSec by remember(target.id) { mutableFloatStateOf(0f) }
+                        var endSec by remember(target.id) { mutableFloatStateOf(minOf(maxSec, 30f)) }
+                        val clipDur = (endSec - startSec).coerceAtLeast(1f)
+                        AlertDialog(
+                            onDismissRequest = vm::closeCutter,
+                            containerColor = palette.card,
+                            title = {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.ContentCut, contentDescription = null, tint = palette.accent)
+                                    Text(I18n.tr(state.lang, "cutter_title"), color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.5.sp)
+                                }
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(target.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    // Waveform slice visual preview
+                                    Surface(
+                                        shape = RoundedCornerShape(uiShape.chip),
+                                        color = palette.inputBg,
+                                        border = BorderStroke(1.dp, palette.cardBorder),
+                                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                                    ) {
+                                        val bars = state.cutterWaveform.ifEmpty { WaveformRepo.placeholder(target.id, 44) }
+                                        val sFrac = (startSec / maxSec).coerceIn(0f, 1f)
+                                        val eFrac = (endSec / maxSec).coerceIn(sFrac, 1f)
+                                        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)) {
+                                            val bw = size.width / bars.size.coerceAtLeast(1)
+                                            bars.forEachIndexed { idx, amp ->
+                                                val f = idx.toFloat() / bars.size.coerceAtLeast(1)
+                                                val inside = f in sFrac..eFrac
+                                                val bh = (amp * size.height).coerceAtLeast(4f)
+                                                drawRoundRect(
+                                                    color = if (inside) palette.accent else palette.textMuted.copy(alpha = 0.28f),
+                                                    topLeft = Offset(idx * bw + 1f, (size.height - bh) / 2f),
+                                                    size = Size((bw - 2.2f).coerceAtLeast(1.5f), bh),
+                                                    cornerRadius = CornerRadius(2f, 2f),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("${I18n.tr(state.lang, "cutter_start")}: ${MainViewModel.formatDuration(startSec.toLong())}", color = palette.textMuted, fontSize = 11.5.sp)
+                                        Text("${I18n.tr(state.lang, "cutter_duration")}: ${MainViewModel.formatDuration(clipDur.toLong())}", color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("${I18n.tr(state.lang, "cutter_end")}: ${MainViewModel.formatDuration(endSec.toLong())}", color = palette.textMuted, fontSize = 11.5.sp)
+                                    }
+                                    Slider(
+                                        value = startSec,
+                                        onValueChange = { startSec = it.coerceAtMost((endSec - 1f).coerceAtLeast(0f)) },
+                                        valueRange = 0f..maxSec,
+                                        enabled = !state.cutterBusy,
+                                        colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
+                                    )
+                                    Slider(
+                                        value = endSec,
+                                        onValueChange = { endSec = it.coerceAtLeast((startSec + 1f).coerceAtMost(maxSec)) },
+                                        valueRange = 0f..maxSec,
+                                        enabled = !state.cutterBusy,
+                                        colors = SliderDefaults.colors(thumbColor = palette.accentSecondary, activeTrackColor = palette.accentSecondary),
+                                    )
+                                    if (state.cutterBusy) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                            Text(I18n.tr(state.lang, "cutter_processing"), color = palette.textMuted, fontSize = 12.sp)
+                                        }
+                                    }
+                                    if (target.kind == "audio") {
+                                        OutlinedButton(
+                                            onClick = {
+                                                vm.runCutter(startSec, endSec, setAsRingtone = true) {
+                                                    runCatching {
+                                                        startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                                                    }
+                                                }
+                                            },
+                                            enabled = !state.cutterBusy,
+                                            border = BorderStroke(1.dp, palette.accent),
+                                            shape = RoundedCornerShape(uiShape.chip),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(I18n.tr(state.lang, "cutter_set_ringtone"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(
+                                    onClick = { vm.runCutter(startSec, endSec, setAsRingtone = false) {} },
+                                    enabled = !state.cutterBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
+                                ) { Text(I18n.tr(state.lang, "cutter_save_clip"), color = Color.White, fontWeight = FontWeight.Bold) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = vm::closeCutter, enabled = !state.cutterBusy) {
+                                    Text(I18n.tr(state.lang, "del_cancel"), color = palette.textMuted)
+                                }
+                            },
                         )
                     }
 
@@ -1091,12 +1393,14 @@ private fun SettingsScreen(
         mutableStateOf(pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true)
     }
 
-    // Re-check battery exemption when user returns from system settings
+    // Re-check battery exemption & floating 1-click permissions when user returns from system settings
     DisposableEffect(lifecycleOwner) {
+        vm.refreshFloatingPermissions()
         val obs = LifecycleEventObserver { _, ev ->
             if (ev == Lifecycle.Event.ON_RESUME) {
                 val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 ignoringBattery = pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+                vm.refreshFloatingPermissions()
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -1247,6 +1551,12 @@ private fun SettingsScreen(
                     SettingsSwitchRow(I18n.tr(state.lang, "sponsorblock"), state.sponsorBlock, palette, vm::toggleSponsorBlock)
                     SettingsSwitchRow(I18n.tr(state.lang, "loudnorm_opt"), state.loudnorm, palette, vm::toggleLoudnorm)
                     SettingsSwitchRow(I18n.tr(state.lang, "dup_warn_opt"), state.dupWarnEnabled, palette, vm::toggleDupWarn)
+                    Text(I18n.tr(state.lang, "turbo_dl_label"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        ChoicePill(state.turboFragments <= 1, I18n.tr(state.lang, "turbo_off"), palette) { vm.setTurboFragments(1) }
+                        ChoicePill(state.turboFragments == 4, I18n.tr(state.lang, "turbo_4"), palette) { vm.setTurboFragments(4) }
+                        ChoicePill(state.turboFragments >= 8, I18n.tr(state.lang, "turbo_8"), palette) { vm.setTurboFragments(8) }
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(
                             onClick = { cookiesPicker.launch(arrayOf("text/plain", "*/*")) },
@@ -1296,17 +1606,170 @@ private fun SettingsScreen(
                     }
                 }
 
+                // 2b. Floating 1-Click Button over YouTube / TikTok / Chrome (100% configurable + guided 2-step wizard!)
+                SettingsCard(title = I18n.tr(state.lang, "float_btn_title"), palette = palette) {
+                    Text(I18n.tr(state.lang, "float_btn_sub"), color = palette.textMuted, fontSize = 11.5.sp)
+                    SettingsSwitchRow(
+                        label = I18n.tr(state.lang, "float_btn_enable"),
+                        checked = state.floatingBtnEnabled,
+                        palette = palette,
+                        onToggle = {
+                            if (state.floatingBtnEnabled) {
+                                vm.setFloatingBtnEnabled(false)
+                            } else if (!vm.setFloatingBtnEnabled(true)) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                    )
+                                }
+                            }
+                        },
+                    )
+
+                    // Step 1: Overlay permission
+                    Surface(
+                        shape = RoundedCornerShape(uiShape.chip),
+                        color = palette.inputBg,
+                        border = BorderStroke(1.dp, if (state.overlayPermGranted) palette.okGreen.copy(alpha = 0.6f) else palette.cardBorder),
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(I18n.tr(state.lang, "float_perm_overlay"), color = palette.textPrimary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                text = I18n.tr(state.lang, if (state.overlayPermGranted) "float_perm_ok" else "float_perm_grant"),
+                                color = if (state.overlayPermGranted) palette.okGreen else palette.accent,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    // Step 2: Accessibility 1-click capture
+                    Surface(
+                        shape = RoundedCornerShape(uiShape.chip),
+                        color = palette.inputBg,
+                        border = BorderStroke(1.dp, if (state.accessibilityPermGranted) palette.okGreen.copy(alpha = 0.6f) else palette.cardBorder),
+                        onClick = {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(I18n.tr(state.lang, "float_perm_a11y"), color = palette.textPrimary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                text = I18n.tr(state.lang, if (state.accessibilityPermGranted) "float_perm_ok" else "float_perm_grant"),
+                                color = if (state.accessibilityPermGranted) palette.okGreen else palette.accent,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+
+                    // Android 13+/HyperOS restricted settings hint
+                    if (!state.accessibilityPermGranted) {
+                        Surface(
+                            shape = RoundedCornerShape(uiShape.chip),
+                            color = palette.accent.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.30f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(I18n.tr(state.lang, "float_restricted_hint"), color = palette.textMuted, fontSize = 11.sp, lineHeight = 15.sp)
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                            )
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.55f)),
+                                    shape = RoundedCornerShape(uiShape.chip),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text(I18n.tr(state.lang, "float_open_app_info"), color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(I18n.tr(state.lang, "float_action_label"), color = palette.textMuted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        ChoicePill(state.floatingBtnAction == "sheet", I18n.tr(state.lang, "float_act_sheet"), palette) { vm.setFloatingBtnAction("sheet") }
+                        ChoicePill(state.floatingBtnAction == "audio", I18n.tr(state.lang, "float_act_audio"), palette) { vm.setFloatingBtnAction("audio") }
+                        ChoicePill(state.floatingBtnAction == "video", I18n.tr(state.lang, "float_act_video"), palette) { vm.setFloatingBtnAction("video") }
+                    }
+                    SettingsSwitchRow(I18n.tr(state.lang, "float_autohide"), state.floatingBtnAutohide, palette, vm::toggleFloatingBtnAutohide)
+                }
+
                 // 3. Player
                 SettingsCard(title = I18n.tr(state.lang, "set_player"), palette = palette) {
                     SettingsSwitchRow(I18n.tr(state.lang, "gestures_opt"), state.gesturesEnabled, palette, vm::toggleGestures)
                     SettingsSwitchRow(I18n.tr(state.lang, "resume_pos"), state.resumeEnabled, palette, vm::toggleResumeEnabled)
                     SettingsSwitchRow(I18n.tr(state.lang, "player_autonext"), state.autoNext, palette, vm::toggleAutoNext)
                     SettingsSwitchRow(I18n.tr(state.lang, "lyrics_auto"), state.autoLyrics, palette, vm::toggleAutoLyrics)
+                    SettingsSwitchRow(I18n.tr(state.lang, "sleep_fade_opt"), state.sleepFadeOut, palette, vm::toggleSleepFadeOut)
+                    SettingsSwitchRow(I18n.tr(state.lang, "shake_skip_opt"), state.shakeToSkip, palette, vm::toggleShakeToSkip)
+                    if (state.shakeToSkip) {
+                        Text(I18n.tr(state.lang, "shake_sens_label"), color = palette.textMuted, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ChoicePill(state.shakeSensitivity == "low", I18n.tr(state.lang, "shake_low"), palette) { vm.setShakeSensitivity("low") }
+                            ChoicePill(state.shakeSensitivity == "med", I18n.tr(state.lang, "shake_med"), palette) { vm.setShakeSensitivity("med") }
+                            ChoicePill(state.shakeSensitivity == "high", I18n.tr(state.lang, "shake_high"), palette) { vm.setShakeSensitivity("high") }
+                        }
+                    }
+
+                    // Configurable Library Track Swipe Actions
+                    SettingsSwitchRow(I18n.tr(state.lang, "swipe_actions_opt"), state.swipeActionsEnabled, palette, vm::toggleSwipeActionsEnabled)
+                    if (state.swipeActionsEnabled) {
+                        val swipeOpts = listOf(
+                            "play_next" to "swipe_act_play_next",
+                            "favorite" to "swipe_act_favorite",
+                            "playlist" to "swipe_act_playlist",
+                            "off" to "swipe_act_off",
+                        )
+                        Text(I18n.tr(state.lang, "swipe_left_label"), color = palette.textMuted, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            swipeOpts.forEach { (k, tk) ->
+                                ChoicePill(state.swipeLeftAction == k, I18n.tr(state.lang, tk), palette) { vm.setSwipeLeftAction(k) }
+                            }
+                        }
+                        Text(I18n.tr(state.lang, "swipe_right_label"), color = palette.textMuted, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            swipeOpts.forEach { (k, tk) ->
+                                ChoicePill(state.swipeRightAction == k, I18n.tr(state.lang, tk), palette) { vm.setSwipeRightAction(k) }
+                            }
+                        }
+                    }
+
                     Text(I18n.tr(state.lang, "crossfade_label"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         listOf(0, 2, 3, 4, 5).forEach { sec ->
                             val lbl = if (sec == 0) I18n.tr(state.lang, "crossfade_off") else I18n.tr(state.lang, "crossfade_sec", "n" to sec)
                             ChoicePill(state.crossfadeSec == sec, lbl, palette) { vm.setCrossfadeSec(sec) }
+                        }
+                    }
+                    SettingsSwitchRow(I18n.tr(state.lang, "audio_fx_enable"), state.audioFxEnabled, palette, vm::toggleAudioFxEnabled)
+                    if (state.audioFxEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            listOf("normal" to "fx_normal", "slowed" to "fx_slowed", "nightcore" to "fx_nightcore", "space8d" to "fx_8d").forEach { (k, tk) ->
+                                ChoicePill(state.audioFxPreset == k, I18n.tr(state.lang, tk), palette) { vm.setAudioFxPreset(k) }
+                            }
                         }
                     }
                     Text(I18n.tr(state.lang, "eq_title"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -1321,6 +1784,7 @@ private fun SettingsScreen(
                             value = state.bassBoost.toFloat(),
                             onValueChange = { vm.setBassBoost(it.toInt()) },
                             valueRange = 0f..100f,
+                            enabled = state.audioFxEnabled,
                             colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent),
                             modifier = Modifier.weight(1f),
                         )
@@ -1518,10 +1982,11 @@ private fun SettingsCard(
     content: @Composable () -> Unit,
 ) {
     val uiShape = LocalUiShape.current
+    val uiStyle = LocalUiStyle.current
     Surface(
         shape = RoundedCornerShape(uiShape.card),
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.cardBorder),
+        color = uiStyle.cardColor(palette),
+        border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1580,37 +2045,48 @@ private fun DownloadTab(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Ultra-compact top strip with Donate pill & Settings gear
+        // Unified 34dp top strip (v3.5.2 Fix #1: Update emerald badge + 6dp + Support + 6dp + Settings)
+        val uiStyle = LocalUiStyle.current
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = I18n.tr(state.lang, "tab_download"),
-                    color = palette.textPrimary,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                if (state.appUpdateTag != null) {
-                    Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = palette.accent,
-                        onClick = onOpenUpdate,
-                    ) {
-                        Text(
-                            text = I18n.tr(state.lang, "app_update", "v" to state.appUpdateTag),
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        )
-                    }
-                }
-            }
+            Text(
+                text = I18n.tr(state.lang, "tab_download"),
+                color = palette.textPrimary,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+            )
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (state.appUpdateTag != null) {
+                        Surface(
+                            shape = RoundedCornerShape(uiShape.chip),
+                            color = Color(0xFF16A34A),
+                            onClick = onOpenUpdate,
+                            modifier = Modifier.height(34.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = state.appUpdateTag,
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
                     Surface(
                         shape = RoundedCornerShape(uiShape.chip),
                         color = palette.kofiCoral,
@@ -1629,13 +2105,14 @@ private fun DownloadTab(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }
                     Surface(
                         shape = RoundedCornerShape(uiShape.chip),
-                        color = palette.card,
-                        border = BorderStroke(1.dp, palette.cardBorder),
+                        color = uiStyle.cardColor(palette),
+                        border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
                         onClick = onOpenSettings,
                         modifier = Modifier.size(34.dp),
                     ) {
@@ -1756,53 +2233,76 @@ private fun DownloadTab(
             }
         }
 
-        // Video Preview Card
+        // Video Preview Card (Glass-aware + Selective Playlist Picker trigger for playlist/album links!)
+        val singleUrl = state.detectedUrls.firstOrNull().orEmpty()
+        val isPlaylistLike = state.detectedUrls.size == 1 && (
+            state.previewTrackCount > 1 ||
+                singleUrl.contains("list=", ignoreCase = true) ||
+                singleUrl.contains("/playlist", ignoreCase = true) ||
+                singleUrl.contains("/album", ignoreCase = true) ||
+                singleUrl.contains("/sets/", ignoreCase = true)
+            )
         Surface(
             shape = RoundedCornerShape(uiShape.card),
-            color = palette.card,
-            border = BorderStroke(1.dp, palette.cardBorder),
+            color = uiStyle.cardColor(palette),
+            border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(9.dp)).background(Color(0xFF131317)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.previewThumbUrl != null) {
-                        AsyncImage(model = state.previewThumbUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } else if (state.previewLoading) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                    } else {
-                        Icon(if (state.mode == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted)
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(uiShape.thumb)).background(Color(0xFF131317)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.previewThumbUrl != null) {
+                            AsyncImage(model = state.previewThumbUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else if (state.previewLoading) {
+                            CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        } else {
+                            Icon(if (state.mode == "audio") Icons.Default.MusicNote else Icons.Default.Videocam, contentDescription = null, tint = palette.textMuted)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        state.previewPlatform?.let { plat ->
+                            Surface(shape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 6.dp), color = Color(plat.colorHex)) {
+                                Text(plat.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        val pTitle = when {
+                            state.detectedUrls.size > 1 -> I18n.tr(state.lang, "n_links", "n" to state.detectedUrls.size)
+                            state.previewLoading -> I18n.tr(state.lang, "searching")
+                            state.previewTitle.isNotBlank() -> state.previewTitle
+                            state.detectedUrls.size == 1 -> state.detectedUrls.first()
+                            else -> I18n.tr(state.lang, "preview_title")
+                        }
+                        val pMeta = when {
+                            state.detectedUrls.size > 1 -> I18n.tr(state.lang, "one_by_one")
+                            state.previewTrackCount > 1 -> listOfNotNull(
+                                I18n.tr(state.lang, "spotify_tracks", "n" to state.previewTrackCount),
+                                state.previewChannel.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            state.previewChannel.isNotBlank() -> state.previewChannel
+                            else -> I18n.tr(state.lang, "preview_meta")
+                        }
+                        Text(pTitle, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(pMeta, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    state.previewPlatform?.let { plat ->
-                        Surface(shape = RoundedCornerShape(6.dp), color = Color(plat.colorHex)) {
-                            Text(plat.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                        }
-                        Spacer(Modifier.height(4.dp))
+                if (isPlaylistLike) {
+                    OutlinedButton(
+                        onClick = { vm.openPlaylistPicker(singleUrl) },
+                        border = BorderStroke(1.dp, palette.accent),
+                        shape = RoundedCornerShape(uiShape.chip),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
+                    ) {
+                        Icon(Icons.Default.Checklist, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(I18n.tr(state.lang, "playlist_pick_btn"), color = palette.accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
-                    val pTitle = when {
-                        state.detectedUrls.size > 1 -> I18n.tr(state.lang, "n_links", "n" to state.detectedUrls.size)
-                        state.previewLoading -> I18n.tr(state.lang, "searching")
-                        state.previewTitle.isNotBlank() -> state.previewTitle
-                        state.detectedUrls.size == 1 -> state.detectedUrls.first()
-                        else -> I18n.tr(state.lang, "preview_title")
-                    }
-                    val pMeta = when {
-                        state.detectedUrls.size > 1 -> I18n.tr(state.lang, "one_by_one")
-                        state.previewTrackCount > 1 -> listOfNotNull(
-                            I18n.tr(state.lang, "spotify_tracks", "n" to state.previewTrackCount),
-                            state.previewChannel.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                        state.previewChannel.isNotBlank() -> state.previewChannel
-                        else -> I18n.tr(state.lang, "preview_meta")
-                    }
-                    Text(pTitle, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(3.dp))
-                    Text(pMeta, color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1810,8 +2310,8 @@ private fun DownloadTab(
         // Settings Card
         Surface(
             shape = RoundedCornerShape(uiShape.card),
-            color = palette.card,
-            border = BorderStroke(1.dp, palette.cardBorder),
+            color = uiStyle.cardColor(palette),
+            border = BorderStroke(1.dp, uiStyle.cardBorder(palette)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2346,6 +2846,44 @@ private fun LibraryTab(
             }
         }
 
+        // #4 Library Grouping & Smart Auto-Playlists strip (List / Folders / Artists / Recent / Top)
+        if (state.libFilter != "playlists") {
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = hdrPadMod.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                ) {
+                    listOf(
+                        "none" to "group_list",
+                        "folder" to "group_folders",
+                        "artist" to "group_artists",
+                        "recent" to "group_recent",
+                        "top" to "group_top",
+                    ).forEach { (gKey, trKey) ->
+                        val sel = state.libGroupBy == gKey
+                        Surface(
+                            shape = filterShape,
+                            color = if (sel) palette.accent.copy(alpha = 0.20f) else palette.inputBg,
+                            border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
+                            onClick = { vm.setLibGroupBy(gKey) },
+                            modifier = Modifier.height(27.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
+                                Text(
+                                    text = I18n.tr(state.lang, trKey),
+                                    color = if (sel) palette.accent else palette.textMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Source filter chips (#7: All / Downloaded / On device) when device media exists
         if (state.hasDeviceItems || state.libSource != "all") {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
@@ -2720,6 +3258,7 @@ private fun LibraryTab(
                             onToggleFavorite = { vm.toggleFavorite(item) },
                             onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
                             onEditTags = { vm.openTagEditor(item) },
+                            onCut = { vm.openCutter(item) },
                             onDelete = { vm.askRemoveItem(item) },
                         )
                     }
@@ -2744,14 +3283,119 @@ private fun LibraryTab(
                 )
             }
         } else {
-            val isCompact = state.libLayout == "compact"
+            val isCompact = state.libLayout == "compact" || state.uiDensity == "compact"
+            var collapsedGroups by remember(state.libGroupBy) { mutableStateOf(emptySet<String>()) }
+            var swipePlTarget by remember { mutableStateOf<MediaItem?>(null) }
+            val isGrouped = state.libGroupBy == "folder" || state.libGroupBy == "artist"
+            val groupedEntries = remember(state.libraryItems, state.libGroupBy, state.lang) {
+                if (!isGrouped) emptyList()
+                else {
+                    state.libraryItems.groupBy { it ->
+                        if (state.libGroupBy == "folder") {
+                            it.folderName.ifBlank { if (it.platform == "device") "Device" else "SaveNook" }
+                        } else {
+                            it.channel.ifBlank { I18n.tr(state.lang, "group_unknown") }
+                        }
+                    }.entries.sortedByDescending { it.value.size }.map { it.key to it.value }
+                }
+            }
+            val triggerSwipeAction: (MediaItem, String) -> Unit = { item, act ->
+                when (act) {
+                    "play_next" -> vm.playNext(item)
+                    "favorite" -> vm.toggleFavorite(item)
+                    "playlist" -> {
+                        if (state.playlists.isEmpty()) vm.createPlaylist("Favorites", item.id)
+                        else swipePlTarget = item
+                    }
+                }
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(if (uiShape.isSquare) 0.dp else if (isCompact) 5.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (uiShape.isSquare) 0.dp else if (isCompact) 4.dp else if (state.uiDensity == "spacious") 10.dp else 7.dp),
                     contentPadding = PaddingValues(bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (isGrouped) {
+                        groupedEntries.forEach { (groupName, groupItems) ->
+                            val isCollapsed = groupName in collapsedGroups
+                            item(key = "hdr_${state.libGroupBy}_$groupName") {
+                                Surface(
+                                    shape = RoundedCornerShape(if (uiShape.isSquare) 0.dp else uiShape.chip),
+                                    color = palette.accent.copy(alpha = 0.12f),
+                                    onClick = {
+                                        collapsedGroups = if (isCollapsed) collapsedGroups - groupName else collapsedGroups + groupName
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                                            Icon(
+                                                imageVector = if (state.libGroupBy == "folder") Icons.Default.Folder else Icons.Default.Person,
+                                                contentDescription = null,
+                                                tint = palette.accent,
+                                                modifier = Modifier.size(17.dp),
+                                            )
+                                            Text(groupName, color = palette.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("${groupItems.size}", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Icon(
+                                                imageVector = if (isCollapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                                contentDescription = null,
+                                                tint = palette.accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (!isCollapsed) {
+                                items(groupItems, key = { "${groupName}_${it.id}" }) { item ->
+                                    val isCurrent = state.currentPlayerItem?.id == item.id
+                                    SwipeableLibraryRow(
+                                        enabled = state.swipeActionsEnabled && !state.selectionMode && item.exists,
+                                        leftAction = state.swipeLeftAction,
+                                        rightAction = state.swipeRightAction,
+                                        palette = palette,
+                                        onTrigger = { act -> triggerSwipeAction(item, act) },
+                                    ) {
+                                        LibraryCard(
+                                            item = item,
+                                            lang = state.lang,
+                                            palette = palette,
+                                            playlists = state.playlists,
+                                            activeTrackStyle = state.activeTrackStyle,
+                                            flowMotion = state.flowMotion,
+                                            reducedMotion = state.reducedMotion,
+                                            compact = isCompact,
+                                            isDragged = false,
+                                            isCurrent = isCurrent,
+                                            isPlaying = isCurrent && state.isPlaying,
+                                            selectionMode = state.selectionMode,
+                                            selected = item.id in state.selectedIds,
+                                            onToggleSelect = { vm.toggleSelectItem(item.id) },
+                                            onPlay = { vm.playItem(item) },
+                                            onPlayNext = { vm.playNext(item) },
+                                            onAddToQueue = { vm.addToQueue(item) },
+                                            onRedownload = { vm.redownloadItem(item) },
+                                            onShare = { onShareItem(item) },
+                                            onOpenExternal = { onOpenExternal(item) },
+                                            onToggleFavorite = { vm.toggleFavorite(item) },
+                                            onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
+                                            onEditTags = { vm.openTagEditor(item) },
+                                            onCut = { vm.openCutter(item) },
+                                            onDelete = { vm.askRemoveItem(item) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     items(state.libraryItems, key = { it.id }) { item ->
                         val isCurrent = state.currentPlayerItem?.id == item.id
                         val isDragged = draggingId == item.id
@@ -2809,34 +3453,73 @@ private fun LibraryTab(
                                 )
                             }
                         Box(modifier = dragMod) {
-                            LibraryCard(
-                                item = item,
-                                lang = state.lang,
+                            SwipeableLibraryRow(
+                                enabled = state.swipeActionsEnabled && !state.selectionMode && !isDragged && item.exists,
+                                leftAction = state.swipeLeftAction,
+                                rightAction = state.swipeRightAction,
                                 palette = palette,
-                                playlists = state.playlists,
-                                activeTrackStyle = state.activeTrackStyle,
-                                flowMotion = state.flowMotion,
-                                reducedMotion = state.reducedMotion,
-                                compact = isCompact,
-                                isDragged = isDragged,
-                                isCurrent = isCurrent,
-                                isPlaying = isCurrent && state.isPlaying,
-                                selectionMode = state.selectionMode,
-                                selected = item.id in state.selectedIds,
-                                onToggleSelect = { vm.toggleSelectItem(item.id) },
-                                onPlay = { vm.playItem(item) },
-                                onPlayNext = { vm.playNext(item) },
-                                onAddToQueue = { vm.addToQueue(item) },
-                                onRedownload = { vm.redownloadItem(item) },
-                                onShare = { onShareItem(item) },
-                                onOpenExternal = { onOpenExternal(item) },
-                                onToggleFavorite = { vm.toggleFavorite(item) },
-                                onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
-                                onEditTags = { vm.openTagEditor(item) },
-                                onDelete = { vm.askRemoveItem(item) },
-                            )
+                                onTrigger = { act -> triggerSwipeAction(item, act) },
+                            ) {
+                                LibraryCard(
+                                    item = item,
+                                    lang = state.lang,
+                                    palette = palette,
+                                    playlists = state.playlists,
+                                    activeTrackStyle = state.activeTrackStyle,
+                                    flowMotion = state.flowMotion,
+                                    reducedMotion = state.reducedMotion,
+                                    compact = isCompact,
+                                    isDragged = isDragged,
+                                    isCurrent = isCurrent,
+                                    isPlaying = isCurrent && state.isPlaying,
+                                    selectionMode = state.selectionMode,
+                                    selected = item.id in state.selectedIds,
+                                    onToggleSelect = { vm.toggleSelectItem(item.id) },
+                                    onPlay = { vm.playItem(item) },
+                                    onPlayNext = { vm.playNext(item) },
+                                    onAddToQueue = { vm.addToQueue(item) },
+                                    onRedownload = { vm.redownloadItem(item) },
+                                    onShare = { onShareItem(item) },
+                                    onOpenExternal = { onOpenExternal(item) },
+                                    onToggleFavorite = { vm.toggleFavorite(item) },
+                                    onTogglePlaylist = { plId -> vm.toggleItemInPlaylist(plId, item.id) },
+                                    onEditTags = { vm.openTagEditor(item) },
+                                    onCut = { vm.openCutter(item) },
+                                    onDelete = { vm.askRemoveItem(item) },
+                                )
+                            }
                         }
                     }
+                    }
+                }
+                swipePlTarget?.let { targetItem ->
+                    AlertDialog(
+                        onDismissRequest = { swipePlTarget = null },
+                        containerColor = palette.card,
+                        title = { Text(I18n.tr(state.lang, "pl_add_to"), color = palette.textPrimary, fontWeight = FontWeight.Bold) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                state.playlists.forEach { pl ->
+                                    val inside = targetItem.id in pl.itemIds
+                                    Surface(
+                                        shape = RoundedCornerShape(uiShape.chip),
+                                        color = if (inside) palette.accent.copy(alpha = 0.16f) else palette.inputBg,
+                                        onClick = { vm.toggleItemInPlaylist(pl.id, targetItem.id); swipePlTarget = null },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(modifier = Modifier.padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (inside) Icon(Icons.Default.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(if (inside) 6.dp else 0.dp))
+                                            Text(pl.name, color = palette.textPrimary, fontSize = 13.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { swipePlTarget = null }) { Text("OK", color = palette.textMuted) }
+                        },
+                    )
                 }
                 LibraryFastScrollbar(
                     totalCount = state.libraryItems.size,
@@ -2862,6 +3545,111 @@ private fun LibraryTab(
 }
 
 @Composable
+private fun SwipeableLibraryRow(
+    enabled: Boolean,
+    leftAction: String,
+    rightAction: String,
+    palette: AppPalette,
+    onTrigger: (String) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled || (leftAction == "off" && rightAction == "off")) {
+        content()
+        return
+    }
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val thresholdPx = with(density) { 64.dp.toPx() }
+    val maxPullPx = with(density) { 96.dp.toPx() }
+    val leftEdgeGuardPx = with(density) { 38.dp.toPx() }
+    var rawX by remember { mutableFloatStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    val animX by animateFloatAsState(
+        targetValue = rawX,
+        animationSpec = if (dragging) snap() else spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMedium),
+        label = "swipeRowX",
+    )
+    val curTrigger by rememberUpdatedState(onTrigger)
+    val uiShape = LocalUiShape.current
+
+    fun iconFor(act: String) = when (act) {
+        "favorite" -> Icons.Default.Favorite
+        "playlist" -> Icons.AutoMirrored.Filled.PlaylistAdd
+        else -> Icons.Default.QueuePlayNext
+    }
+
+    fun bgFor(act: String) = when (act) {
+        "favorite" -> Color(0xFFE5383B)
+        "playlist" -> Color(0xFF0EA5E9)
+        else -> palette.accent
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(if (uiShape.isSquare) 0.dp else uiShape.card))
+            .pointerInput(leftAction, rightAction) {
+                var startedNearLeftEdge = false
+                detectHorizontalDragGestures(
+                    onDragStart = { off ->
+                        startedNearLeftEdge = off.x < leftEdgeGuardPx
+                        dragging = false
+                        rawX = 0f
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        val next = rawX + dragAmount
+                        // Leave left-edge right-drags completely untouched so HorizontalPager switches smoothly back to Download tab!
+                        if (startedNearLeftEdge && next > 0f) return@detectHorizontalDragGestures
+                        if (next < 0f && leftAction == "off") return@detectHorizontalDragGestures
+                        if (next > 0f && rightAction == "off") return@detectHorizontalDragGestures
+                        change.consume()
+                        dragging = true
+                        rawX = next.coerceIn(-maxPullPx, maxPullPx)
+                    },
+                    onDragEnd = {
+                        val dx = rawX
+                        dragging = false
+                        rawX = 0f
+                        if (dx <= -thresholdPx && leftAction != "off") {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            curTrigger(leftAction)
+                        } else if (dx >= thresholdPx && rightAction != "off") {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            curTrigger(rightAction)
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        rawX = 0f
+                    },
+                )
+            },
+    ) {
+        if (abs(animX) > 3f) {
+            val isLeftSwipe = animX < 0f
+            val act = if (isLeftSwipe) leftAction else rightAction
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bgFor(act).copy(alpha = (abs(animX) / thresholdPx).coerceIn(0.25f, 0.92f)))
+                    .padding(horizontal = 20.dp),
+                contentAlignment = if (isLeftSwipe) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Icon(
+                    imageVector = iconFor(act),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Box(modifier = Modifier.graphicsLayer { translationX = animX }) {
+            content()
+        }
+    }
+}
+
+@Composable
 private fun LibraryItemOverflowMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
@@ -2874,6 +3662,7 @@ private fun LibraryItemOverflowMenu(
     onToggleFavorite: () -> Unit,
     onTogglePlaylist: (String) -> Unit,
     onEditTags: () -> Unit,
+    onCut: () -> Unit = {},
     onShare: () -> Unit,
     onOpenExternal: () -> Unit,
     onDelete: () -> Unit,
@@ -2906,6 +3695,11 @@ private fun LibraryItemOverflowMenu(
             text = { Text(I18n.tr(lang, "edit_tags"), color = palette.textPrimary) },
             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = palette.textMuted) },
             onClick = { onDismiss(); onEditTags() }
+        )
+        DropdownMenuItem(
+            text = { Text(I18n.tr(lang, "cutter_menu"), color = palette.textPrimary) },
+            leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = palette.accent) },
+            onClick = { onDismiss(); onCut() }
         )
         DropdownMenuItem(
             text = { Text(I18n.tr(lang, "share"), color = palette.textPrimary) },
@@ -2948,21 +3742,23 @@ private fun LibraryGridCard(
     onToggleFavorite: () -> Unit,
     onTogglePlaylist: (String) -> Unit,
     onEditTags: () -> Unit,
+    onCut: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val uiShape = LocalUiShape.current
+    val uiStyle = LocalUiStyle.current
     val filledActive = isCurrent && activeTrackStyle in setOf("theme_fill", "cover_fill", "cover_flow")
     Surface(
         shape = RoundedCornerShape(uiShape.card),
-        color = if (filledActive) Color.Transparent else palette.card,
+        color = if (filledActive) Color.Transparent else uiStyle.cardColor(palette),
         border = BorderStroke(
             if (selected || isCurrent) 1.5.dp else 1.dp,
             when {
                 selected -> palette.accent
                 filledActive -> Color.White.copy(alpha = 0.28f)
                 isCurrent -> palette.accent
-                else -> palette.cardBorder
+                else -> uiStyle.cardBorder(palette)
             },
         ),
         onClick = {
@@ -3050,6 +3846,7 @@ private fun LibraryGridCard(
                                 onToggleFavorite = onToggleFavorite,
                                 onTogglePlaylist = onTogglePlaylist,
                                 onEditTags = onEditTags,
+                                onCut = onCut,
                                 onShare = onShare,
                                 onOpenExternal = onOpenExternal,
                                 onDelete = onDelete,
@@ -3092,13 +3889,16 @@ private fun LibraryCard(
     onToggleFavorite: () -> Unit,
     onTogglePlaylist: (String) -> Unit,
     onEditTags: () -> Unit,
+    onCut: () -> Unit = {},
     onDelete: () -> Unit,
 ) {
     val uiShape = LocalUiShape.current
+    val uiStyle = LocalUiStyle.current
+    val spacious = !compact && uiStyle.uiDensity == "spacious"
     val filledActive = isCurrent && activeTrackStyle in setOf("theme_fill", "cover_fill", "cover_flow")
     Surface(
         shape = RoundedCornerShape(if (uiShape.isSquare) 0.dp else if (compact) 11.dp else 13.dp),
-        color = if (filledActive) Color.Transparent else if (uiShape.isSquare) Color.Transparent else palette.card,
+        color = if (filledActive) Color.Transparent else if (uiShape.isSquare) Color.Transparent else uiStyle.cardColor(palette),
         border = if (uiShape.isSquare) {
             if (isDragged || selected) BorderStroke(1.5.dp, palette.accent)
             else if (isCurrent && !filledActive) BorderStroke(1.2.dp, palette.accent)
@@ -3109,7 +3909,7 @@ private fun LibraryCard(
                 isDragged || selected -> palette.accent
                 filledActive -> Color.White.copy(alpha = 0.28f)
                 isCurrent -> palette.accent
-                else -> palette.cardBorder
+                else -> uiStyle.cardBorder(palette)
             },
         ),
         onClick = {
@@ -3132,7 +3932,10 @@ private fun LibraryCard(
                 )
             }
         Row(
-            modifier = Modifier.padding(horizontal = if (uiShape.isSquare) 12.dp else if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 10.dp),
+            modifier = Modifier.padding(
+                horizontal = if (uiShape.isSquare) 12.dp else if (compact) 8.dp else 10.dp,
+                vertical = if (compact) 5.dp else if (spacious) 13.dp else 10.dp,
+            ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {
@@ -3145,7 +3948,10 @@ private fun LibraryCard(
             }
             Box(
                 modifier = Modifier
-                    .size(width = if (compact) 48.dp else 104.dp, height = if (compact) 48.dp else 59.dp)
+                    .size(
+                        width = if (compact) 42.dp else if (spacious) 114.dp else 104.dp,
+                        height = if (compact) 42.dp else if (spacious) 64.dp else 59.dp,
+                    )
                     .clip(RoundedCornerShape(uiShape.thumb))
                     .background(Color(0xFF121216)),
                 contentAlignment = Alignment.Center,
@@ -3233,6 +4039,7 @@ private fun LibraryCard(
                             onToggleFavorite = onToggleFavorite,
                             onTogglePlaylist = onTogglePlaylist,
                             onEditTags = onEditTags,
+                            onCut = onCut,
                             onShare = onShare,
                             onOpenExternal = onOpenExternal,
                             onDelete = onDelete,
@@ -3391,12 +4198,13 @@ private fun InlineMiniPlayer(
                 )
             },
     ) {
+        val uiStyle = LocalUiStyle.current
         val isMiniFilled = state.miniPlayerStyle in setOf("theme_fill", "cover_fill", "cover_flow")
         val fgPrimary = if (isMiniFilled) Color.White else palette.textPrimary
         val fgMuted = if (isMiniFilled) Color.White.copy(alpha = 0.80f) else palette.textMuted
         Surface(
-            color = if (isMiniFilled) Color.Transparent else palette.card,
-            border = BorderStroke(1.dp, if (isMiniFilled) Color.White.copy(alpha = 0.24f) else palette.cardBorder),
+            color = if (isMiniFilled) Color.Transparent else uiStyle.cardColor(palette),
+            border = BorderStroke(1.dp, if (isMiniFilled) Color.White.copy(alpha = 0.24f) else uiStyle.cardBorder(palette)),
             shape = RoundedCornerShape(topStart = uiShape.miniTop, topEnd = uiShape.miniTop),
             modifier = Modifier
                 .fillMaxWidth()

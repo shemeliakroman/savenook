@@ -1,5 +1,6 @@
 package com.shemeliak.ytdownloader
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -61,33 +62,118 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Compact floating Quick Share Sheet (#10) for Android Share -> SaveNook.
- * Starts background downloads immediately without leaving YouTube / Spotify / TikTok.
+ * Compact floating Quick Share Sheet (#10) for Android Share -> SaveNook AND Floating 1-Click Button.
+ * Supports reading freshly-copied clipboard links once focused (Android 10-15 safe) AND true instant
+ * background downloads without confirmation when EXTRA_INSTANT_MODE is set.
  */
 class QuickShareActivity : ComponentActivity() {
     companion object {
         const val EXTRA_SHARED_URL = "extra_shared_url"
+        const val EXTRA_READ_CLIPBOARD = "extra_read_clipboard"
+        const val EXTRA_INSTANT_MODE = "extra_instant_mode" // "audio" | "video"
     }
+
+    private var waitingForClipboardFocus = false
+    private var handledStart = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val readClip = intent?.getBooleanExtra(EXTRA_READ_CLIPBOARD, false) == true
         val rawText = intent?.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         val urls = MainViewModel.extractUrls(rawText)
-        if (urls.isEmpty()) {
-            openFullApp(rawText)
-            return
-        }
 
+        if (urls.isNotEmpty()) {
+            handledStart = true
+            proceedWithUrls(rawText, urls)
+        } else if (readClip) {
+            // Defer clipboard read until onWindowFocusChanged(true) so Android 10+ grants clipboard access
+            waitingForClipboardFocus = true
+        } else {
+            openFullApp(rawText)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && waitingForClipboardFocus && !handledStart) {
+            waitingForClipboardFocus = false
+            handledStart = true
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clipText = runCatching {
+                cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+            }.getOrDefault("")
+            val urls = MainViewModel.extractUrls(clipText)
+            if (urls.isEmpty()) {
+                val prefs = getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
+                val langPref = prefs.getString("lang", I18n.LANG_AUTO) ?: I18n.LANG_AUTO
+                val lang = if (langPref == I18n.LANG_AUTO) I18n.detectLang() else langPref
+                Toast.makeText(applicationContext, I18n.tr(lang, "float_no_link"), Toast.LENGTH_SHORT).show()
+                finish()
+                return
+            }
+            proceedWithUrls(clipText, urls)
+        }
+    }
+
+    private fun proceedWithUrls(rawText: String, urls: List<String>) {
         val targetUrl = urls.first()
         val prefs = getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
         val langPref = prefs.getString("lang", I18n.LANG_AUTO) ?: I18n.LANG_AUTO
         val lang = if (langPref == I18n.LANG_AUTO) I18n.detectLang() else langPref
         val themeId = prefs.getString("theme", "dark") ?: "dark"
+        val uiShape = prefs.getString("ui_shape", "rounded") ?: "rounded"
         val palette = ThemeSystem.resolvePalette(this, themeId)
         val initialPlat = PlatformResolver.detectPlatform(targetUrl)
 
         DownloadManager.ensureInit(application, LibraryRepo.getInstance(application))
+
+        // True 1-click instant background download mode (no dialog!)
+        val instantMode = intent?.getStringExtra(EXTRA_INSTANT_MODE)
+        if (instantMode == "audio" || instantMode == "video") {
+            val ckFile = File(filesDir, "cookies.txt")
+            val params = DownloadParams(
+                urls = urls,
+                mode = instantMode,
+                videoFormat = prefs.getString("vfmt", "mp4") ?: "mp4",
+                videoQuality = prefs.getString("vq", "best") ?: "best",
+                audioFormat = prefs.getString("afmt", "mp3") ?: "mp3",
+                audioQuality = prefs.getString("aq", "best") ?: "best",
+                embedThumbTags = prefs.getBoolean("thumb", true),
+                embedSubs = false,
+                wholePlaylist = false,
+                h264Compat = prefs.getBoolean("compat", true),
+                lang = lang,
+                previewTitle = initialPlat.label,
+                previewChannel = "",
+                sponsorBlock = prefs.getBoolean("sponsorblock", false),
+                loudnorm = prefs.getBoolean("loudnorm", false),
+                cookiesFilePath = if (ckFile.exists()) ckFile.absolutePath else null,
+                audioLang = prefs.getString("audio_lang", "auto") ?: "auto",
+                subLang = prefs.getString("sub_lang", "auto") ?: "auto",
+                turboFragments = prefs.getInt("turbo_fragments", 4),
+            )
+            val wifiOnly = prefs.getBoolean("wifi_only", false)
+            val started = DownloadManager.enqueueOrStart(
+                applicationContext,
+                params,
+                wifiOnly = wifiOnly,
+                bypassWifi = false,
+            )
+            if (!started) {
+                Toast.makeText(applicationContext, I18n.tr(lang, "wifi_only_blocked"), Toast.LENGTH_LONG).show()
+                openFullApp(rawText)
+                return
+            }
+            Toast.makeText(applicationContext, I18n.tr(lang, "quick_started"), Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+
+        val isSq = uiShape == "square"
+        val sheetCorner = if (isSq) 4.dp else 22.dp
+        val cardCorner = if (isSq) 2.dp else 12.dp
+        val pillCorner = if (isSq) 2.dp else 9.dp
 
         setContent {
             val scheme = if (palette.isLight) {
@@ -135,7 +221,7 @@ class QuickShareActivity : ComponentActivity() {
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                        shape = RoundedCornerShape(topStart = sheetCorner, topEnd = sheetCorner),
                         color = palette.card,
                         border = BorderStroke(1.dp, palette.cardBorder),
                         shadowElevation = 18.dp,
@@ -160,7 +246,7 @@ class QuickShareActivity : ComponentActivity() {
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text("SaveNook", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    Surface(shape = RoundedCornerShape(6.dp), color = Color(platform.colorHex)) {
+                                    Surface(shape = RoundedCornerShape(if (isSq) 2.dp else 6.dp), color = Color(platform.colorHex)) {
                                         Text(platform.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                     }
                                 }
@@ -171,7 +257,7 @@ class QuickShareActivity : ComponentActivity() {
 
                             // Preview card
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(cardCorner),
                                 color = palette.inputBg,
                                 border = BorderStroke(1.dp, palette.cardBorder),
                                 modifier = Modifier.fillMaxWidth(),
@@ -180,7 +266,7 @@ class QuickShareActivity : ComponentActivity() {
                                     Box(
                                         modifier = Modifier
                                             .size(width = 88.dp, height = 50.dp)
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(if (isSq) 2.dp else 8.dp))
                                             .background(Color(0xFF121216)),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -219,7 +305,7 @@ class QuickShareActivity : ComponentActivity() {
                                 listOf("audio" to "mode_audio", "video" to "mode_video").forEach { (k, tk) ->
                                     val sel = mode == k
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(cardCorner),
                                         color = if (sel) palette.accent else palette.inputBg,
                                         border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                         onClick = { mode = k },
@@ -241,7 +327,7 @@ class QuickShareActivity : ComponentActivity() {
                                     listOf("mp3", "m4a", "opus", "flac").forEach { fmt ->
                                         val sel = audioFormat == fmt
                                         Surface(
-                                            shape = RoundedCornerShape(9.dp),
+                                            shape = RoundedCornerShape(pillCorner),
                                             color = if (sel) palette.accent else palette.inputBg,
                                             border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                             onClick = { audioFormat = fmt },
@@ -259,7 +345,7 @@ class QuickShareActivity : ComponentActivity() {
                                     listOf("best" to I18n.tr(lang, "best"), "1080" to "1080p", "720" to "720p", "480" to "480p").forEach { (q, lbl) ->
                                         val sel = videoQuality == q
                                         Surface(
-                                            shape = RoundedCornerShape(9.dp),
+                                            shape = RoundedCornerShape(pillCorner),
                                             color = if (sel) palette.accent else palette.inputBg,
                                             border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                             onClick = { videoQuality = q },
@@ -299,6 +385,7 @@ class QuickShareActivity : ComponentActivity() {
                                         cookiesFilePath = if (ckFile.exists()) ckFile.absolutePath else null,
                                         audioLang = prefs.getString("audio_lang", "auto") ?: "auto",
                                         subLang = prefs.getString("sub_lang", "auto") ?: "auto",
+                                        turboFragments = prefs.getInt("turbo_fragments", 4),
                                     )
                                     val wifiOnly = prefs.getBoolean("wifi_only", false)
                                     val started = DownloadManager.enqueueOrStart(
@@ -316,7 +403,7 @@ class QuickShareActivity : ComponentActivity() {
                                     finish()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(cardCorner),
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
                             ) {
                                 Text(I18n.tr(lang, "quick_dl_bg"), color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
@@ -325,7 +412,7 @@ class QuickShareActivity : ComponentActivity() {
                             OutlinedButton(
                                 onClick = { openFullApp(rawText) },
                                 border = BorderStroke(1.dp, palette.cardBorder),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(cardCorner),
                                 modifier = Modifier.fillMaxWidth().height(42.dp),
                             ) {
                                 Text(I18n.tr(lang, "quick_open_app"), color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
