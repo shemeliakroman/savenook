@@ -23,8 +23,8 @@ AUDIO_EXTS = {".mp3", ".m4a", ".opus", ".flac", ".wav", ".ogg", ".aac"}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 SKIP_EXTS = {".part", ".ytdl", ".tmp"}
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-THUMB_SIZE = (384, 216)
-THUMB_SIZE_SQUARE = (384, 384)
+THUMB_SIZE = (480, 270)
+THUMB_SIZE_SQUARE = (640, 640)
 
 _ID_SUFFIX_RE = re.compile(r"\s*\[[A-Za-z0-9_-]{8,15}\]$")
 _YT_ID_RE = re.compile(r"\[([A-Za-z0-9_-]{11})\]$")

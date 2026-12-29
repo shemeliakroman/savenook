@@ -316,6 +316,7 @@ fun PlayerScreen(
     val view = LocalView.current
     val density = LocalDensity.current
     val accent = palette.accent
+    val uiShape = LocalUiShape.current
     val isAudio = item.kind == "audio"
     val curExpandProgress by rememberUpdatedState(expandProgress)
     val backEnabled by remember { derivedStateOf { curExpandProgress() > 0.25f } }
@@ -505,7 +506,13 @@ fun PlayerScreen(
         }
     }
 
-    val swipeThresholdPx = with(density) { 68.dp.toPx() }
+    // v3.5.1 High-DPI Swipe Fix: scale ALL thresholds, clamps & fling velocities by density (dp -> px)!
+    val swipeThresholdPx = with(density) { 54.dp.toPx() }
+    val maxSwipePx = with(density) { 140.dp.toPx() }
+    val flingVelPx = with(density) { 420.dp.toPx() }
+    val minFlingDistPx = with(density) { 20.dp.toPx() }
+    val axisSlopPx = with(density) { 8.dp.toPx() }
+    val swipeFadeDivPx = with(density) { 260.dp.toPx() }
 
     // Static outer container: NEVER translates, and expandProgress is read ONLY in graphicsLayer (0 recompositions = locked 120fps!)
     Box(
@@ -531,13 +538,18 @@ fun PlayerScreen(
                                 if (change.isConsumed) return@detectDragGestures
                                 accumX += dragAmount.x
                                 accumY += dragAmount.y
-                                if (axis == 0 && (abs(accumX) > 8f || abs(accumY) > 8f)) {
+                                if (axis == 0 && (abs(accumX) > axisSlopPx || abs(accumY) > axisSlopPx)) {
                                     axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                                    velocityTracker.resetTracking()
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
                                     if (axis == 2) {
                                         curOnSheetDragStart()
-                                        velocityTracker.resetTracking()
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         curOnSheetDragDelta(accumY)
+                                        change.consume()
+                                        return@detectDragGestures
+                                    } else {
+                                        isSwipeXDragging = true
+                                        rawSwipeX = accumX.coerceIn(-maxSwipePx, maxSwipePx)
                                         change.consume()
                                         return@detectDragGestures
                                     }
@@ -545,8 +557,9 @@ fun PlayerScreen(
                                 when (axis) {
                                     1 -> {
                                         change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         isSwipeXDragging = true
-                                        rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-220f, 220f)
+                                        rawSwipeX = accumX.coerceIn(-maxSwipePx, maxSwipePx)
                                     }
                                     2 -> {
                                         change.consume()
@@ -558,12 +571,15 @@ fun PlayerScreen(
                             onDragEnd = {
                                 when (axis) {
                                     1 -> {
-                                        val dx = rawSwipeX
+                                        val dx = accumX
+                                        val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
                                         isSwipeXDragging = false
                                         rawSwipeX = 0f
-                                        if (dx < -swipeThresholdPx) {
+                                        val nextTrack = dx < -swipeThresholdPx || (velX < -flingVelPx && dx < -minFlingDistPx)
+                                        val prevTrack = dx > swipeThresholdPx || (velX > flingVelPx && dx > minFlingDistPx)
+                                        if (nextTrack) {
                                             curOnStepQueue(1)
-                                        } else if (dx > swipeThresholdPx) {
+                                        } else if (prevTrack) {
                                             curOnStepQueue(-1)
                                         }
                                     }
@@ -884,16 +900,17 @@ fun PlayerScreen(
                                 .padding(top = 74.dp, bottom = 268.dp, start = 28.dp, end = 28.dp)
                                 .graphicsLayer {
                                     translationX = animSwipeX * 0.55f
-                                    alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
+                                    alpha = (1f - (abs(animSwipeX) / swipeFadeDivPx)).coerceIn(0.62f, 1f)
                                 },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
+                            val classicArtCorner = if (uiShape.isSquare) 2.dp else 24.dp
                             Box(
                                 modifier = Modifier
                                     .size(236.dp)
-                                    .shadow(22.dp, RoundedCornerShape(24.dp), ambientColor = glowPrimary, spotColor = glowPrimary)
-                                    .clip(RoundedCornerShape(24.dp))
+                                    .shadow(22.dp, RoundedCornerShape(classicArtCorner), ambientColor = glowPrimary, spotColor = glowPrimary)
+                                    .clip(RoundedCornerShape(classicArtCorner))
                                     .background(Color(0xFF23232B)),
                                 contentAlignment = Alignment.Center,
                             ) {

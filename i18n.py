@@ -382,6 +382,9 @@ STRINGS = {
         "show_in_folder": "У папці",
         "wifi_pull_hint": "Або встав посилання з телефона SaveNook:",
         "wifi_fetch": "Отримати",
+        "ui_shape_label": "Форма інтерфейсу",
+        "shape_rounded": "Заокруглений",
+        "shape_square": "Квадратний (Ретро)",
     },
     "en": {
         "subtitle": "Video & audio from YouTube, Spotify, SoundCloud, TikTok…",
@@ -744,6 +747,9 @@ STRINGS = {
         "show_in_folder": "Show in folder",
         "wifi_pull_hint": "Or paste URL from phone SaveNook:",
         "wifi_fetch": "Fetch",
+        "ui_shape_label": "Interface shape",
+        "shape_rounded": "Rounded",
+        "shape_square": "Square (Retro)",
     },
     "pl": {
         "subtitle": "Wideo i muzyka z YouTube, Spotify, SoundCloud, TikTok…",
@@ -1106,6 +1112,9 @@ STRINGS = {
         "show_in_folder": "Pokaż w folderze",
         "wifi_pull_hint": "Lub wklej link z telefonu SaveNook:",
         "wifi_fetch": "Pobierz",
+        "ui_shape_label": "Kształt interfejsu",
+        "shape_rounded": "Zaokrąglony",
+        "shape_square": "Kwadratowy (Retro)",
     },
     "de": {
         "subtitle": "Videos & Audio von YouTube, Spotify, SoundCloud, TikTok…",
@@ -1468,6 +1477,9 @@ STRINGS = {
         "show_in_folder": "Im Ordner zeigen",
         "wifi_pull_hint": "Oder Link vom Handy SaveNook einfügen:",
         "wifi_fetch": "Abrufen",
+        "ui_shape_label": "Oberflächenform",
+        "shape_rounded": "Abgerundet",
+        "shape_square": "Eckig (Retro)",
     },
     "es": {
         "subtitle": "Video y audio de YouTube, Spotify, SoundCloud, TikTok…",
@@ -1830,6 +1842,9 @@ STRINGS = {
         "show_in_folder": "Mostrar en carpeta",
         "wifi_pull_hint": "O pega la URL del móvil SaveNook:",
         "wifi_fetch": "Obtener",
+        "ui_shape_label": "Forma de la interfaz",
+        "shape_rounded": "Redondeado",
+        "shape_square": "Cuadrado (Retro)",
     },
     "fr": {
         "subtitle": "Vidéo et audio de YouTube, Spotify, SoundCloud, TikTok…",
@@ -2192,6 +2207,9 @@ STRINGS = {
         "show_in_folder": "Afficher le dossier",
         "wifi_pull_hint": "Ou collez l'URL du téléphone SaveNook :",
         "wifi_fetch": "Importer",
+        "ui_shape_label": "Forme de l'interface",
+        "shape_rounded": "Arrondi",
+        "shape_square": "Carré (Rétro)",
     },
 }
 

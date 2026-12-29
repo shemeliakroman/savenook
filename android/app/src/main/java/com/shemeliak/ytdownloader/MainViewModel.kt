@@ -43,6 +43,7 @@ data class UiState(
     val miniPlayerStyle: String = "default", // default | theme_fill | cover_fill | cover_flow
     val playerBgStyle: String = "flow",      // flow | static | theme | dark
     val playerLayout: String = "classic",    // classic | deck | stream | immersive
+    val uiShape: String = "rounded",         // rounded | square
     val flowMotion: String = "playing",      // playing | always | off
     val seekbarStyle: String = "sleek",      // sleek | waveform | squiggly | slim
     val miniSeekbarStyle: String = "sleek",  // sleek | waveform | squiggly | slim
@@ -203,6 +204,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             miniPlayerStyle = prefs.getString("mini_player_style", "default") ?: "default",
             playerBgStyle = prefs.getString("player_bg_style", "flow") ?: "flow",
             playerLayout = prefs.getString("player_layout", "classic") ?: "classic",
+            uiShape = prefs.getString("ui_shape", "rounded") ?: "rounded",
             flowMotion = prefs.getString("flow_motion", "playing") ?: "playing",
             seekbarStyle = prefs.getString("seekbar_style", "sleek") ?: "sleek",
             miniSeekbarStyle = prefs.getString("mini_seekbar_style", "sleek") ?: "sleek",
@@ -1274,6 +1276,12 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (layout !in setOf("classic", "deck", "stream", "immersive")) return
         prefs.edit().putString("player_layout", layout).apply()
         _ui.update { it.copy(playerLayout = layout) }
+    }
+
+    fun setUiShape(shape: String) {
+        if (shape !in setOf("rounded", "square")) return
+        prefs.edit().putString("ui_shape", shape).apply()
+        _ui.update { it.copy(uiShape = shape) }
     }
 
     fun setFlowMotion(mode: String) {

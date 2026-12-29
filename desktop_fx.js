@@ -241,6 +241,7 @@ window.SaveNookFX = (() => {
     const accent = opts.accent || themeAccent;
     const inactive = opts.inactive || "rgba(255,255,255,0.22)";
     const dragging = !!opts.dragging;
+    const square = !!opts.square;
     const cy = h / 2;
 
     if (style === "waveform") {
@@ -256,9 +257,13 @@ window.SaveNookFX = (() => {
         const played = bx + bw * 0.5 <= splitX;
         const isCursor = dragging && Math.abs((bx + bw * 0.5) - splitX) <= (bw + gap) * 0.7;
         ctx.fillStyle = isCursor ? "#ffffff" : (played ? accent : inactive);
-        ctx.beginPath();
-        ctx.roundRect(bx, cy - bh / 2, bw, bh, bw / 2);
-        ctx.fill();
+        if (square) {
+          ctx.fillRect(bx, cy - bh / 2, bw, bh);
+        } else {
+          ctx.beginPath();
+          ctx.roundRect(bx, cy - bh / 2, bw, bh, bw / 2);
+          ctx.fill();
+        }
       }
       if (dragging) {
         ctx.strokeStyle = "#ffffff";
@@ -276,7 +281,7 @@ window.SaveNookFX = (() => {
       if (endX - thumbX > 1) {
         ctx.strokeStyle = inactive;
         ctx.lineWidth = sw;
-        ctx.lineCap = "round";
+        ctx.lineCap = square ? "butt" : "round";
         ctx.beginPath();
         ctx.moveTo(thumbX, cy);
         ctx.lineTo(endX, cy);
@@ -285,7 +290,7 @@ window.SaveNookFX = (() => {
       if (thumbX - startX > 2) {
         ctx.strokeStyle = accent;
         ctx.lineWidth = sw;
-        ctx.lineCap = "round";
+        ctx.lineCap = square ? "butt" : "round";
         ctx.beginPath();
         const waveLen = opts.slim ? 16 : 22;
         const amp = (opts.slim ? 2.6 : 4.2) * (opts.amp ?? squigAmp);
@@ -299,27 +304,45 @@ window.SaveNookFX = (() => {
       const ph = dragging ? (opts.slim ? 13 : 18) : (opts.slim ? 10 : 14);
       const pw = opts.slim ? 3.5 : 4.5;
       ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.roundRect(thumbX - pw / 2, cy - ph / 2, pw, ph, pw / 2);
-      ctx.fill();
+      if (square) {
+        ctx.fillRect(thumbX - pw / 2, cy - ph / 2, pw, ph);
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(thumbX - pw / 2, cy - ph / 2, pw, ph, pw / 2);
+        ctx.fill();
+      }
     } else if (style === "slim") {
       const th = dragging ? (opts.slim ? 6 : 8) : (opts.slim ? 3.5 : 4.5);
       ctx.fillStyle = inactive;
-      ctx.beginPath();
-      ctx.roundRect(0, cy - th / 2, w, th, th / 2);
-      ctx.fill();
+      if (square) {
+        ctx.fillRect(0, cy - th / 2, w, th);
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(0, cy - th / 2, w, th, th / 2);
+        ctx.fill();
+      }
       const aw = w * frac;
       if (aw > 1) {
         ctx.fillStyle = accent;
-        ctx.beginPath();
-        ctx.roundRect(0, cy - th / 2, aw, th, th / 2);
-        ctx.fill();
+        if (square) {
+          ctx.fillRect(0, cy - th / 2, aw, th);
+        } else {
+          ctx.beginPath();
+          ctx.roundRect(0, cy - th / 2, aw, th, th / 2);
+          ctx.fill();
+        }
       }
       if (dragging) {
         ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(Math.max(5, Math.min(w - 5, aw)), cy, opts.slim ? 5 : 6.5, 0, Math.PI * 2);
-        ctx.fill();
+        const cx = Math.max(5, Math.min(w - 5, aw));
+        const r = opts.slim ? 5 : 6.5;
+        if (square) {
+          ctx.fillRect(cx - r / 2, cy - r, r, r * 2);
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }
@@ -565,7 +588,7 @@ window.SaveNookFX = (() => {
         return;
       }
       const sh = pageEl.scrollHeight, ch = pageEl.clientHeight;
-      if (sh <= ch + 24) {
+      if (sh <= ch + 72) {
         barEl.classList.add("hidden");
         return;
       }

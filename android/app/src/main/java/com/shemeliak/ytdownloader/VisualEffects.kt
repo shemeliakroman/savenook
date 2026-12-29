@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -36,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,45 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+
+// ------------------------------------------------------------ Global UI Shape System (Rounded vs Square / Retro)
+data class UiShapeTokens(
+    val isSquare: Boolean,
+    val card: Dp,
+    val chip: Dp,
+    val button: Dp,
+    val thumb: Dp,
+    val miniTop: Dp,
+    val art: Dp,
+    val pill: Dp,
+) {
+    companion object {
+        val Rounded = UiShapeTokens(
+            isSquare = false,
+            card = 14.dp,
+            chip = 10.dp,
+            button = 12.dp,
+            thumb = 8.dp,
+            miniTop = 16.dp,
+            art = 18.dp,
+            pill = 999.dp,
+        )
+        val Square = UiShapeTokens(
+            isSquare = true,
+            card = 0.dp,
+            chip = 2.dp,
+            button = 2.dp,
+            thumb = 2.dp,
+            miniTop = 0.dp,
+            art = 2.dp,
+            pill = 2.dp,
+        )
+
+        fun forMode(mode: String): UiShapeTokens = if (mode == "square") Square else Rounded
+    }
+}
+
+val LocalUiShape = staticCompositionLocalOf { UiShapeTokens.Rounded }
 
 // ------------------------------------------------------------ Multi-color Artwork Palette Cache
 data class ArtworkColors(
@@ -625,6 +666,7 @@ fun CustomSeekBar(
         return
     }
 
+    val uiShape = LocalUiShape.current
     var dragging by remember { mutableStateOf(false) }
     var liveFraction by remember { mutableFloatStateOf(fraction) }
     val displayFraction = (if (dragging) liveFraction else fraction).coerceIn(0f, 1f)
@@ -721,7 +763,7 @@ fun CustomSeekBar(
                             color = col,
                             topLeft = Offset(bx, top),
                             size = Size(barW, bh),
-                            cornerRadius = CornerRadius(barW / 2f, barW / 2f),
+                            cornerRadius = if (uiShape.isSquare) CornerRadius.Zero else CornerRadius(barW / 2f, barW / 2f),
                         )
                     }
                     if (dragging) {
@@ -780,12 +822,12 @@ fun CustomSeekBar(
                         color = Color.White,
                         topLeft = Offset(thumbX - pillW / 2f, cy - pillH / 2f),
                         size = Size(pillW, pillH),
-                        cornerRadius = CornerRadius(pillW / 2f, pillW / 2f),
+                        cornerRadius = if (uiShape.isSquare) CornerRadius.Zero else CornerRadius(pillW / 2f, pillW / 2f),
                     )
                 }
                 "slim" -> {
                     val hPx = slimH.toPx()
-                    val corner = CornerRadius(hPx / 2f, hPx / 2f)
+                    val corner = if (uiShape.isSquare) CornerRadius.Zero else CornerRadius(hPx / 2f, hPx / 2f)
                     drawRoundRect(
                         color = inactiveColor,
                         topLeft = Offset(0f, cy - hPx / 2f),
@@ -811,7 +853,7 @@ fun CustomSeekBar(
     }
 }
 
-// ------------------------------------------------------------ Interactive Draggable Library Scrollbar
+// ------------------------------------------------------------ Interactive Draggable Library Scrollbar (v3.5.1)
 @Composable
 fun LibraryFastScrollbar(
     totalCount: Int,
@@ -821,11 +863,13 @@ fun LibraryFastScrollbar(
     accent: Color,
     cardColor: Color,
     textColor: Color,
+    firstVisibleOffsetPx: () -> Int = { 0 },
+    avgItemHeightPx: () -> Int = { 1 },
     labelAt: (Int) -> String = { "${it + 1}" },
     onScrollToIndex: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (totalCount <= 6) return
+    val uiShape = LocalUiShape.current
     val density = LocalDensity.current
     var dragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
@@ -833,25 +877,31 @@ fun LibraryFastScrollbar(
     val curScrolling by remember { derivedStateOf { isScrolling() } }
     val curFirst by remember { derivedStateOf { firstVisibleIndex() } }
     val curVisible by remember { derivedStateOf { visibleCount().coerceAtLeast(1) } }
+    val curFirstOffset by remember { derivedStateOf { firstVisibleOffsetPx() } }
+    val curAvgH by remember { derivedStateOf { avgItemHeightPx().coerceAtLeast(1) } }
     val curOnScroll by rememberUpdatedState(onScrollToIndex)
+
+    // Hide completely when the list fits on screen (or barely overflows by 1 item)
+    if (totalCount <= curVisible + 1) return
 
     LaunchedEffect(curScrolling, dragging) {
         if (curScrolling || dragging) {
             visible = true
         } else {
-            delay(1300L)
+            delay(1100L)
             visible = false
         }
     }
 
     val barAlpha by animateFloatAsState(
-        targetValue = if (visible || dragging) 1f else 0.18f,
+        targetValue = if (visible || dragging) 1f else 0f,
         animationSpec = tween(220),
         label = "sbAlpha",
     )
 
     val maxStart = (totalCount - curVisible).coerceAtLeast(1)
-    val scrollFrac = if (dragging) dragFrac else (curFirst.toFloat() / maxStart.toFloat()).coerceIn(0f, 1f)
+    val smoothFirst = curFirst.toFloat() + (curFirstOffset.toFloat() / curAvgH.toFloat()).coerceIn(0f, 1f)
+    val scrollFrac = if (dragging) dragFrac else (smoothFirst / maxStart.toFloat()).coerceIn(0f, 1f)
     val currentIdx = (scrollFrac * (totalCount - 1)).roundToInt().coerceIn(0, totalCount - 1)
 
     BoxWithConstraints(
@@ -862,44 +912,34 @@ fun LibraryFastScrollbar(
     ) {
         val trackH = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
         val thumbH = ((curVisible.toFloat() / totalCount.toFloat()) * trackH)
-            .coerceIn(with(density) { 38.dp.toPx() }, with(density) { 84.dp.toPx() })
+            .coerceIn(with(density) { 40.dp.toPx() }, with(density) { 88.dp.toPx() })
         val usableH = (trackH - thumbH).coerceAtLeast(1f)
         val thumbY = scrollFrac * usableH
 
-        // Touch drag target along the right edge
+        // Clean right-edge drag target — ZERO background track line!
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(totalCount, usableH) {
+                .pointerInput(totalCount, maxStart, usableH) {
                     detectVerticalDragGestures(
                         onDragStart = { off ->
                             dragging = true
                             val f = ((off.y - thumbH / 2f) / usableH).coerceIn(0f, 1f)
                             dragFrac = f
-                            curOnScroll((f * (totalCount - 1)).roundToInt().coerceIn(0, totalCount - 1))
+                            curOnScroll((f * maxStart).roundToInt().coerceIn(0, maxStart))
                         },
                         onVerticalDrag = { change, _ ->
                             change.consume()
                             val f = ((change.position.y - thumbH / 2f) / usableH).coerceIn(0f, 1f)
                             dragFrac = f
-                            curOnScroll((f * (totalCount - 1)).roundToInt().coerceIn(0, totalCount - 1))
+                            curOnScroll((f * maxStart).roundToInt().coerceIn(0, maxStart))
                         },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
                     )
                 },
         ) {
-            // Subtle track line
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 3.dp)
-                    .width(if (dragging) 5.dp else 3.dp)
-                    .fillMaxHeight()
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.09f)),
-            )
-            // Draggable accent thumb pill
+            // Sleek floating accent thumb pill only (respects Rounded vs Square retro mode!)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -907,29 +947,33 @@ fun LibraryFastScrollbar(
                     .padding(end = 2.dp)
                     .width(if (dragging) 7.dp else 4.5.dp)
                     .height(with(density) { thumbH.toDp() })
-                    .clip(CircleShape)
-                    .background(if (dragging) accent else accent.copy(alpha = 0.82f)),
+                    .clip(if (uiShape.isSquare) RoundedCornerShape(0.dp) else CircleShape)
+                    .background(if (dragging) accent else accent.copy(alpha = 0.86f)),
             )
         }
 
-        // Floating index/letter indicator pill while dragging
+        // Single-line horizontal floating index/letter pill while dragging (unbounded width -> never wraps!)
         if (dragging) {
             val bubbleText = labelAt(currentIdx)
             if (bubbleText.isNotBlank()) {
+                val bubbleY = thumbY.roundToInt().coerceIn(0, (trackH - with(density) { 36.dp.toPx() }).roundToInt().coerceAtLeast(0))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(uiShape.chip),
                     color = cardColor,
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset { IntOffset(-with(density) { 36.dp.roundToPx() }, thumbY.roundToInt().coerceAtLeast(0)) },
+                        .wrapContentWidth(unbounded = true, align = Alignment.End)
+                        .offset { IntOffset(-with(density) { 28.dp.roundToPx() }, bubbleY) },
                 ) {
                     Text(
                         text = bubbleText,
                         color = textColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     )
                 }
             }

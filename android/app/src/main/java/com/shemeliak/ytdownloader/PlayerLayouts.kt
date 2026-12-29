@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,6 +81,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -138,10 +138,13 @@ fun DeckAudioPlayerLayout(
     onToggleMute: () -> Unit,
 ) {
     val accent = palette.accent
+    val uiShape = LocalUiShape.current
     val useCoverDeck = state.playerBgStyle in setOf("flow", "static") &&
         animArtwork.primary != ArtworkPaletteCache.NEUTRAL_DARK.primary
     val deckTop = if (useCoverDeck) lerp(animArtwork.primary, Color(0xFF0A0A0E), 0.16f) else accent
     val deckBottom = if (useCoverDeck) lerp(animArtwork.secondary, Color(0xFF08080D), 0.34f) else lerp(accent, Color.Black, 0.24f)
+    // v3.5.1 contrast fix: lift dark cover colors toward white so played waveform bars always pop cleanly!
+    val seekAccent = if (deckTop.luminance() < 0.30f) lerp(deckTop, Color.White, 0.46f) else deckTop
 
     var sleepMenuOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
@@ -225,7 +228,7 @@ fun DeckAudioPlayerLayout(
                 }
             }
 
-            // Center framed artwork card (tap to play/pause)
+            // Center framed artwork card (clean Crop with zero dark/grey letterbox strips!)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -233,16 +236,17 @@ fun DeckAudioPlayerLayout(
                     .pointerInput(item.id) { detectTapGestures(onTap = { onTogglePlayPause() }) },
                 contentAlignment = Alignment.Center,
             ) {
+                val deckArtCorner = if (uiShape.isSquare) 2.dp else 12.dp
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .aspectRatio(1.42f)
+                        .fillMaxWidth(0.86f)
+                        .aspectRatio(1.08f)
                         .graphicsLayer {
                             translationX = animSwipeX * 0.55f
                             alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
                         }
-                        .shadow(18.dp, RoundedCornerShape(10.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                        .clip(RoundedCornerShape(10.dp))
+                        .shadow(18.dp, RoundedCornerShape(deckArtCorner), ambientColor = Color.Black, spotColor = Color.Black)
+                        .clip(RoundedCornerShape(deckArtCorner))
                         .background(Color.Black.copy(alpha = 0.34f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -250,11 +254,11 @@ fun DeckAudioPlayerLayout(
                         AsyncImage(
                             model = File(item.thumbPath),
                             contentDescription = item.title,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxHeight(),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = deckTop, modifier = Modifier.size(72.dp))
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = seekAccent, modifier = Modifier.size(72.dp))
                     }
                 }
             }
@@ -386,7 +390,7 @@ fun DeckAudioPlayerLayout(
             CustomSeekBar(
                 style = state.seekbarStyle,
                 fraction = currentFraction,
-                accent = deckTop,
+                accent = seekAccent,
                 waveform = state.currentWaveform,
                 isPlaying = state.isPlaying,
                 reducedMotion = state.reducedMotion,
@@ -560,6 +564,7 @@ fun StreamAudioPlayerLayout(
     onToggleMute: () -> Unit,
 ) {
     val accent = palette.accent
+    val uiShape = LocalUiShape.current
     var showInlineLyrics by remember(item.id) { mutableStateOf(false) }
     var volExpanded by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
@@ -583,27 +588,25 @@ fun StreamAudioPlayerLayout(
             .navigationBarsPadding()
             .padding(horizontal = 18.dp, vertical = 6.dp),
     ) {
-        // Top bar: [⌄]  |  [🎧 | 💬] capsule toggle  |  [↗] [⋮]
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+        // Top bar: [⌄] left | [🎧 | 💬] EXACT DEAD CENTER | [↗] [⋮] right (v3.5.1 centering fix!)
+        val pillShape = if (uiShape.isSquare) RoundedCornerShape(3.dp) else CircleShape
+        Box(modifier = Modifier.fillMaxWidth().height(42.dp)) {
+            IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart).size(40.dp)) {
                 Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Close", tint = Color.White, modifier = Modifier.size(28.dp))
             }
 
             // Iconic centered pill switcher (Cover <-> Inline Live Lyrics!)
             Surface(
-                shape = CircleShape,
+                shape = pillShape,
                 color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.align(Alignment.Center),
             ) {
                 Row(
                     modifier = Modifier.padding(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Surface(
-                        shape = CircleShape,
+                        shape = pillShape,
                         color = if (!showInlineLyrics) Color.White.copy(alpha = 0.26f) else Color.Transparent,
                         onClick = { showInlineLyrics = false },
                     ) {
@@ -612,7 +615,7 @@ fun StreamAudioPlayerLayout(
                         }
                     }
                     Surface(
-                        shape = CircleShape,
+                        shape = pillShape,
                         color = if (showInlineLyrics) Color.White.copy(alpha = 0.26f) else Color.Transparent,
                         onClick = {
                             showInlineLyrics = true
@@ -626,7 +629,10 @@ fun StreamAudioPlayerLayout(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
                 IconButton(onClick = onShare, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.Default.Share, contentDescription = I18n.tr(state.lang, "share"), tint = Color.White, modifier = Modifier.size(21.dp))
                 }
@@ -658,7 +664,7 @@ fun StreamAudioPlayerLayout(
             }
         }
 
-        // Center stage: Full-width artwork OR inline live synced lyrics
+        // Center stage: Clean 1:1 square artwork (crops YouTube 16:9 sidebars!) OR inline live synced lyrics
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -670,12 +676,12 @@ fun StreamAudioPlayerLayout(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1.12f)
+                        .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = animSwipeX * 0.55f
                             alpha = (1f - (abs(animSwipeX) / 480f)).coerceIn(0.62f, 1f)
                         }
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(if (uiShape.isSquare) 2.dp else 14.dp))
                         .background(Color(0xFF1A1A22))
                         .pointerInput(item.id) { detectTapGestures(onTap = { onTogglePlayPause() }) },
                     contentAlignment = Alignment.Center,
@@ -986,8 +992,9 @@ private fun StreamActionPill(
     accent: Color,
     onClick: () -> Unit,
 ) {
+    val uiShape = LocalUiShape.current
     Surface(
-        shape = CircleShape,
+        shape = if (uiShape.isSquare) RoundedCornerShape(2.dp) else CircleShape,
         color = if (active) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.13f),
         border = if (active) BorderStroke(1.dp, accent.copy(alpha = 0.65f)) else null,
         onClick = onClick,
@@ -1047,6 +1054,7 @@ fun ImmersiveAudioPlayerLayout(
     onToggleMute: () -> Unit,
 ) {
     val accent = palette.accent
+    val uiShape = LocalUiShape.current
     var moreOpen by remember { mutableStateOf(false) }
     var sleepOpen by remember { mutableStateOf(false) }
     val speedList = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
@@ -1057,12 +1065,12 @@ fun ImmersiveAudioPlayerLayout(
             .background(Color.Black)
             .navigationBarsPadding(),
     ) {
-        // Full-bleed rounded artwork card (EXACT Photo #3!)
+        // Full-bleed rounded (or crisp square in retro mode!) artwork card
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .clip(RoundedCornerShape(bottomStart = if (uiShape.isSquare) 0.dp else 24.dp, bottomEnd = if (uiShape.isSquare) 0.dp else 24.dp))
                 .background(Color(0xFF141418))
                 .pointerInput(item.id) { detectTapGestures(onTap = { onTogglePlayPause() }) },
         ) {
@@ -1291,9 +1299,9 @@ fun ImmersiveAudioPlayerLayout(
                         onScrubFinished = onSeekCommit,
                     )
 
-                    // Dark rounded Quick-Control Capsule (replaces SoundCloud "Comment..." pill with real controls!)
+                    // Dark rounded (or sharp retro square) Quick-Control Capsule
                     Surface(
-                        shape = CircleShape,
+                        shape = if (uiShape.isSquare) RoundedCornerShape(2.dp) else CircleShape,
                         color = Color(0xFF141418).copy(alpha = 0.88f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                         modifier = Modifier.fillMaxWidth(),

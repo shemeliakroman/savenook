@@ -915,8 +915,8 @@ class LibraryRepo private constructor(private val context: Context) {
 
     private fun saveScaledThumb(bmp: Bitmap, outFile: File, square: Boolean = false): String? {
         return try {
-            val tw = if (square) 384 else 384
-            val th = if (square) 384 else 216
+            val tw = if (square) 640 else 480
+            val th = if (square) 640 else 270
             val scale = maxOf(tw.toFloat() / bmp.width, th.toFloat() / bmp.height)
             val sw = maxOf(tw, (bmp.width * scale).toInt())
             val sh = maxOf(th, (bmp.height * scale).toInt())
@@ -1319,7 +1319,7 @@ class LibraryRepo private constructor(private val context: Context) {
     private fun saveFastThumbnail(uri: Uri, albumId: Long, outFile: File, square: Boolean = false): String? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
-                val sz = if (square) Size(384, 384) else Size(384, 216)
+                val sz = if (square) Size(640, 640) else Size(480, 270)
                 context.contentResolver.loadThumbnail(uri, sz, null)?.let { bmp ->
                     val res = saveScaledThumb(bmp, outFile, square = square)
                     bmp.recycle()

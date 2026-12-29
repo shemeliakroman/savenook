@@ -332,6 +332,9 @@ object I18n {
             "app_upd_allow_install" to "Дозволь SaveNook встановлення оновлень — інсталятор відкриється автоматично",
             "lib_import_mixed" to "Додано: {a} · Пропущено дублікатів: {d}",
             "lib_import_all_dup" to "Усі файли вже є в бібліотеці (дублікатів: {d})",
+            "ui_shape_label" to "Форма інтерфейсу",
+            "shape_rounded" to "Заокруглений",
+            "shape_square" to "Квадратний (Ретро)",
         ),
         "en" to mapOf(
             "subtitle" to "Video & audio from YouTube, Spotify, SoundCloud, TikTok…",
@@ -631,6 +634,9 @@ object I18n {
             "app_upd_allow_install" to "Allow SaveNook to install updates — the installer will open automatically",
             "lib_import_mixed" to "Added: {a} · Skipped duplicates: {d}",
             "lib_import_all_dup" to "All files are already in your library ({d} duplicates)",
+            "ui_shape_label" to "Interface shape",
+            "shape_rounded" to "Rounded",
+            "shape_square" to "Square (Retro)",
         ),
         "pl" to mapOf(
             "subtitle" to "Wideo i muzyka z YouTube, Spotify, SoundCloud, TikTok…",
@@ -930,6 +936,9 @@ object I18n {
             "app_upd_allow_install" to "Zezwól SaveNook na instalację aktualizacji — instalator otworzy się automatycznie",
             "lib_import_mixed" to "Dodano: {a} · Pominięto duplikaty: {d}",
             "lib_import_all_dup" to "Wszystkie pliki są już w bibliotece (duplikaty: {d})",
+            "ui_shape_label" to "Kształt interfejsu",
+            "shape_rounded" to "Zaokrąglony",
+            "shape_square" to "Kwadratowy (Retro)",
         ),
         "de" to mapOf(
             "subtitle" to "Videos & Audio von YouTube, Spotify, SoundCloud, TikTok…",
@@ -1229,6 +1238,9 @@ object I18n {
             "app_upd_allow_install" to "Erlaube SaveNook die Installation von Updates — der Installer öffnet sich automatisch",
             "lib_import_mixed" to "Hinzugefügt: {a} · Duplikate übersprungen: {d}",
             "lib_import_all_dup" to "Alle Dateien sind bereits in der Mediathek ({d} Duplikate)",
+            "ui_shape_label" to "Oberflächenform",
+            "shape_rounded" to "Abgerundet",
+            "shape_square" to "Eckig (Retro)",
         ),
         "es" to mapOf(
             "subtitle" to "Video y audio de YouTube, Spotify, SoundCloud, TikTok…",
@@ -1528,6 +1540,9 @@ object I18n {
             "app_upd_allow_install" to "Permite a SaveNook instalar actualizaciones y el instalador se abrirá automáticamente",
             "lib_import_mixed" to "Añadidos: {a} · Duplicados omitidos: {d}",
             "lib_import_all_dup" to "Todos los archivos ya están en tu biblioteca ({d} duplicados)",
+            "ui_shape_label" to "Forma de la interfaz",
+            "shape_rounded" to "Redondeado",
+            "shape_square" to "Cuadrado (Retro)",
         ),
         "fr" to mapOf(
             "subtitle" to "Vidéo et audio de YouTube, Spotify, SoundCloud, TikTok…",
@@ -1827,6 +1842,9 @@ object I18n {
             "app_upd_allow_install" to "Autorisez SaveNook à installer les mises à jour — l'installateur s'ouvrira automatiquement",
             "lib_import_mixed" to "Ajoutés : {a} · Doublons ignorés : {d}",
             "lib_import_all_dup" to "Tous les fichiers sont déjà dans la bibliothèque ({d} doublons)",
+            "ui_shape_label" to "Forme de l'interface",
+            "shape_rounded" to "Arrondi",
+            "shape_square" to "Carré (Rétro)",
         ),
     )
 }

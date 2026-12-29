@@ -80,8 +80,15 @@ fun StyledCardBackdrop(
 ) {
     if (style != "theme_fill" && style != "cover_fill" && style != "cover_flow") return
 
-    var artColors by remember(palette.accent, palette.accentSecondary) {
-        mutableStateOf(ArtworkPaletteCache.fallback(palette.accent, palette.accentSecondary))
+    // v3.5.1 Bug A fix: start from synchronous cache peek or neutral dark (zero red flash on Library/Mini-Player!)
+    var artColors by remember(thumbPath, palette.accent, palette.accentSecondary) {
+        mutableStateOf(
+            if (style == "cover_fill" || style == "cover_flow") {
+                ArtworkPaletteCache.peek(thumbPath) ?: ArtworkPaletteCache.NEUTRAL_DARK
+            } else {
+                ArtworkPaletteCache.fallback(palette.accent, palette.accentSecondary)
+            }
+        )
     }
     LaunchedEffect(thumbPath, style, palette.accent, palette.accentSecondary) {
         if (style == "cover_fill" || style == "cover_flow") {
@@ -143,6 +150,7 @@ fun CustomizationStudioScreen(
 ) {
     BackHandler { onClose() }
     val context = LocalContext.current
+    val uiShape = LocalUiShape.current
     var previewPlaying by remember { mutableStateOf(true) }
     var previewFraction by remember { mutableFloatStateOf(0.46f) }
     val sampleItem = state.currentPlayerItem ?: state.libraryItems.firstOrNull { it.kind == "audio" } ?: state.libraryItems.firstOrNull()
@@ -189,7 +197,7 @@ fun CustomizationStudioScreen(
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(uiShape.chip),
                     color = palette.accent.copy(alpha = 0.18f),
                     border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.5f)),
                 ) {
@@ -212,9 +220,9 @@ fun CustomizationStudioScreen(
                 Spacer(Modifier.width(8.dp))
             }
 
-            // Pinned Live Interactive Preview Card
+            // Pinned Live Interactive Preview Card (responds live to Rounded vs Square Retro shape!)
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 18.dp),
                 color = palette.card,
                 border = BorderStroke(1.dp, palette.cardBorder),
                 shadowElevation = 6.dp,
@@ -253,7 +261,7 @@ fun CustomizationStudioScreen(
                                 )
                             }
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(uiShape.chip),
                                 color = palette.accent,
                                 onClick = { previewPlaying = !previewPlaying },
                             ) {
@@ -280,7 +288,7 @@ fun CustomizationStudioScreen(
 
                         // Preview 1: Active Track Card in Library
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(uiShape.card),
                             color = if (isActiveFilled) Color.Transparent else palette.card,
                             border = BorderStroke(
                                 width = if (state.activeTrackStyle == "border") 1.5.dp else 1.dp,
@@ -303,7 +311,7 @@ fun CustomizationStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(
-                                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF14141A)),
+                                        modifier = Modifier.size(36.dp).clip(RoundedCornerShape(uiShape.thumb)).background(Color(0xFF14141A)),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         if (sampleThumb != null && File(sampleThumb).exists()) {
@@ -331,7 +339,7 @@ fun CustomizationStudioScreen(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(uiShape.chip),
                                         color = if (isActiveFilled) Color.White.copy(alpha = 0.24f) else palette.accent,
                                         modifier = Modifier.size(28.dp),
                                     ) {
@@ -350,7 +358,7 @@ fun CustomizationStudioScreen(
 
                         // Preview 2: Mini-Player + Selected Mini Seekbar
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(uiShape.card),
                             color = if (isMiniFilled) Color.Transparent else palette.card,
                             border = BorderStroke(1.dp, if (isMiniFilled) Color.White.copy(alpha = 0.22f) else palette.cardBorder),
                             modifier = Modifier.fillMaxWidth(),
@@ -452,7 +460,7 @@ fun CustomizationStudioScreen(
                         ThemeSystem.ANIMATED_PALETTES.forEach { pal ->
                             val sel = state.themeId == pal.id
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 14.dp),
                                 color = pal.bg,
                                 border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) palette.accent else pal.cardBorder),
                                 onClick = { vm.setTheme(pal.id) },
@@ -514,7 +522,7 @@ fun CustomizationStudioScreen(
                             rowItems.forEach { (tid, pal) ->
                                 val sel = state.themeId == tid
                                 Surface(
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = RoundedCornerShape(uiShape.chip),
                                     color = pal.card,
                                     border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) palette.accent else pal.cardBorder),
                                     onClick = { vm.setTheme(tid) },
@@ -543,6 +551,46 @@ fun CustomizationStudioScreen(
                                 }
                             }
                             repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+
+                // Section 2b: UI Geometry — Rounded vs Square (Retro AIMP)
+                StudioSectionCard(title = I18n.tr(state.lang, "ui_shape_label"), palette = palette) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "rounded" to I18n.tr(state.lang, "shape_rounded"),
+                            "square" to I18n.tr(state.lang, "shape_square"),
+                        ).forEach { (key, label) ->
+                            val sel = state.uiShape == key
+                            Surface(
+                                shape = RoundedCornerShape(if (key == "square") 0.dp else 12.dp),
+                                color = if (sel) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
+                                border = BorderStroke(if (sel) 1.6.dp else 1.dp, if (sel) palette.accent else palette.cardBorder),
+                                onClick = { vm.setUiShape(key) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(if (key == "square") 0.dp else 6.dp),
+                                        color = palette.accent.copy(alpha = 0.25f),
+                                        border = BorderStroke(1.5.dp, palette.accent),
+                                        modifier = Modifier.size(18.dp),
+                                    ) {}
+                                    Text(
+                                        text = label,
+                                        color = if (sel) palette.textPrimary else palette.textMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -621,7 +669,7 @@ fun CustomizationStudioScreen(
                         ).forEach { (key, label) ->
                             val sel = state.flowMotion == key
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(uiShape.chip),
                                 color = if (sel) palette.accent else palette.inputBg,
                                 border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                 onClick = { vm.setFlowMotion(key) },
@@ -685,7 +733,7 @@ fun CustomizationStudioScreen(
                         AppIconManager.ICONS.forEach { opt ->
                             val sel = state.iconId == opt.id
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(uiShape.chip),
                                 color = palette.inputBg,
                                 border = BorderStroke(if (sel) 2.dp else 1.dp, if (sel) palette.accent else palette.cardBorder),
                                 onClick = { vm.setIcon(opt.id) },
@@ -697,7 +745,7 @@ fun CustomizationStudioScreen(
                                     Image(
                                         painter = painterResource(opt.previewResId),
                                         contentDescription = opt.id,
-                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)),
+                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(if (uiShape.isSquare) 2.dp else 10.dp)),
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(
@@ -715,7 +763,7 @@ fun CustomizationStudioScreen(
 
                 // Section 8: Battery Saver / Reduced Motion
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(uiShape.card),
                     color = palette.card,
                     border = BorderStroke(1.dp, palette.cardBorder),
                     modifier = Modifier.fillMaxWidth(),
@@ -754,8 +802,9 @@ private fun StudioSectionCard(
     palette: AppPalette,
     content: @Composable () -> Unit,
 ) {
+    val uiShape = LocalUiShape.current
     Surface(
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(uiShape.card),
         color = palette.card,
         border = BorderStroke(1.dp, palette.cardBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -774,12 +823,13 @@ private fun StyleGrid2x2(
     palette: AppPalette,
     onSelect: (String) -> Unit,
 ) {
+    val uiShape = LocalUiShape.current
     options.chunked(2).forEach { pair ->
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEach { (key, label) ->
                 val sel = selected == key
                 Surface(
-                    shape = RoundedCornerShape(11.dp),
+                    shape = RoundedCornerShape(uiShape.chip),
                     color = if (sel) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
                     border = BorderStroke(if (sel) 1.6.dp else 1.dp, if (sel) palette.accent else palette.cardBorder),
                     onClick = { onSelect(key) },

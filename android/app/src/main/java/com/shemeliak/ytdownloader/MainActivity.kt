@@ -280,6 +280,8 @@ class MainActivity : ComponentActivity() {
             }
 
             MaterialTheme(colorScheme = scheme) {
+            CompositionLocalProvider(LocalUiShape provides UiShapeTokens.forMode(state.uiShape)) {
+                val uiShape = LocalUiShape.current
                 val folderPicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocumentTree()
                 ) { treeUri ->
@@ -569,7 +571,7 @@ class MainActivity : ComponentActivity() {
                                                         .width(tabW)
                                                         .fillMaxSize()
                                                         .graphicsLayer { translationX = pagePos * travelPx }
-                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .clip(RoundedCornerShape(uiShape.chip))
                                                         .background(palette.accent.copy(alpha = 0.18f))
                                                 )
 
@@ -582,7 +584,7 @@ class MainActivity : ComponentActivity() {
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .fillMaxSize()
-                                                            .clip(RoundedCornerShape(11.dp))
+                                                            .clip(RoundedCornerShape(uiShape.chip))
                                                             .clickable {
                                                                 vm.setActiveTab(0)
                                                                 coroutineScope.launch { pagerState.animateScrollToPage(0) }
@@ -613,7 +615,7 @@ class MainActivity : ComponentActivity() {
                                                         modifier = Modifier
                                                             .weight(1f)
                                                             .fillMaxSize()
-                                                            .clip(RoundedCornerShape(11.dp))
+                                                            .clip(RoundedCornerShape(uiShape.chip))
                                                             .clickable {
                                                                 vm.setActiveTab(1)
                                                                 coroutineScope.launch { pagerState.animateScrollToPage(1) }
@@ -972,6 +974,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            }
         }
     }
 
@@ -1124,9 +1127,10 @@ private fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // 1. Appearance — Sleek Customization Studio Hero Card + core display options
+                val uiShape = LocalUiShape.current
                 SettingsCard(title = I18n.tr(state.lang, "set_appearance"), palette = palette) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(uiShape.card),
                         color = palette.accent.copy(alpha = 0.14f),
                         border = BorderStroke(1.2.dp, palette.accent.copy(alpha = 0.55f)),
                         onClick = { vm.setStudioOpen(true) },
@@ -1138,7 +1142,7 @@ private fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(11.dp),
+                                shape = RoundedCornerShape(uiShape.chip),
                                 color = palette.accent,
                                 modifier = Modifier.size(42.dp),
                             ) {
@@ -1513,8 +1517,9 @@ private fun SettingsCard(
     palette: AppPalette,
     content: @Composable () -> Unit,
 ) {
+    val uiShape = LocalUiShape.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(uiShape.card),
         color = palette.card,
         border = BorderStroke(1.dp, palette.cardBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -1559,6 +1564,7 @@ private fun DownloadTab(
     onOpenExternal: (MediaItem) -> Unit,
 ) {
     val context = LocalContext.current
+    val uiShape = LocalUiShape.current
     val scroll = rememberScrollState()
     var moreOptionsOpen by remember { mutableStateOf(false) }
 
@@ -1606,7 +1612,7 @@ private fun DownloadTab(
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(uiShape.chip),
                         color = palette.kofiCoral,
                         onClick = onOpenSupport,
                         modifier = Modifier.height(34.dp),
@@ -1627,7 +1633,7 @@ private fun DownloadTab(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(uiShape.chip),
                         color = palette.card,
                         border = BorderStroke(1.dp, palette.cardBorder),
                         onClick = onOpenSettings,
@@ -1668,13 +1674,13 @@ private fun DownloadTab(
                     unfocusedTextColor = palette.textPrimary,
                     cursorColor = palette.accent,
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(uiShape.button),
                 modifier = Modifier.weight(1f),
             )
 
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(uiShape.button),
                     color = palette.card,
                     border = BorderStroke(1.dp, palette.cardBorder),
                     onClick = { vm.runSearch() },
@@ -1686,7 +1692,7 @@ private fun DownloadTab(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(uiShape.button),
                     color = palette.card,
                     border = BorderStroke(1.dp, palette.cardBorder),
                     onClick = {
@@ -1706,7 +1712,7 @@ private fun DownloadTab(
         // In-app search results
         if (state.searchVisible) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(uiShape.card),
                 color = palette.card,
                 border = BorderStroke(1.dp, palette.cardBorder),
                 modifier = Modifier.fillMaxWidth(),
@@ -1730,7 +1736,7 @@ private fun DownloadTab(
                         state.searchResults.isEmpty() -> Text(I18n.tr(state.lang, "search_no_results"), color = palette.textMuted, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
                         else -> state.searchResults.take(6).forEach { r ->
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(uiShape.chip),
                                 color = palette.inputBg,
                                 onClick = { vm.hideSearch(); vm.onUrlChanged(r.url) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -1752,7 +1758,7 @@ private fun DownloadTab(
 
         // Video Preview Card
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(uiShape.card),
             color = palette.card,
             border = BorderStroke(1.dp, palette.cardBorder),
             modifier = Modifier.fillMaxWidth(),
@@ -1803,7 +1809,7 @@ private fun DownloadTab(
 
         // Settings Card
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(uiShape.card),
             color = palette.card,
             border = BorderStroke(1.dp, palette.cardBorder),
             modifier = Modifier.fillMaxWidth(),
@@ -1932,7 +1938,7 @@ private fun DownloadTab(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = palette.accent),
-                shape = RoundedCornerShape(13.dp),
+                shape = RoundedCornerShape(uiShape.button),
                 modifier = Modifier.weight(1f).height(52.dp),
             ) {
                 Text(
@@ -1948,7 +1954,7 @@ private fun DownloadTab(
                     enabled = !state.stopping,
                     colors = ButtonDefaults.buttonColors(containerColor = palette.card),
                     border = BorderStroke(1.dp, palette.cardBorder),
-                    shape = RoundedCornerShape(13.dp),
+                    shape = RoundedCornerShape(uiShape.button),
                     modifier = Modifier.height(52.dp),
                 ) {
                     Text(I18n.tr(state.lang, if (state.stopping) "stopping" else "stop"), color = palette.textPrimary, fontWeight = FontWeight.SemiBold)
@@ -2124,20 +2130,22 @@ private fun LibraryTab(
         }
     }
 
+    val uiShape = LocalUiShape.current
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
+            .padding(horizontal = if (uiShape.isSquare && state.libLayout != "grid") 0.dp else 14.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        val hdrPadMod = if (uiShape.isSquare && state.libLayout != "grid") Modifier.padding(horizontal = 14.dp) else Modifier
         // Multi-select batch action bar (#6)
         AnimatedVisibility(visible = state.selectionMode) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(uiShape.chip),
                 color = palette.accent.copy(alpha = 0.16f),
                 border = BorderStroke(1.dp, palette.accent),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = hdrPadMod.fillMaxWidth(),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2209,14 +2217,15 @@ private fun LibraryTab(
                     unfocusedTextColor = palette.textPrimary,
                     cursorColor = palette.accent,
                 ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                shape = RoundedCornerShape(uiShape.button),
+                modifier = hdrPadMod.fillMaxWidth().focusRequester(searchFocus),
             )
         }
 
-        // Pixel-perfect 1-row Library filter bar (v3.5.0 #11): ALL buttons fit cleanly in 1 row with ZERO clipping!
+        // Pixel-perfect 1-row Library filter bar (v3.5.0 #11 + v3.5.1 shape-aware)
+        val filterShape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 9.dp)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            BoxWithConstraints(modifier = hdrPadMod.fillMaxWidth()) {
                 val playlistsLabel = I18n.tr(state.lang, "lib_playlists")
                 val iconOnlyPlaylists = playlistsLabel.length > 10 ||
                     maxWidth < 312.dp ||
@@ -2237,7 +2246,7 @@ private fun LibraryTab(
                             val sel = state.libFilter == key
                             if (key == "favorites") {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = filterShape,
                                     color = if (sel) palette.accent else palette.inputBg,
                                     border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                     onClick = { vm.setLibFilter(key) },
@@ -2254,7 +2263,7 @@ private fun LibraryTab(
                                 }
                             } else if (key == "playlists" && iconOnlyPlaylists) {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = filterShape,
                                     color = if (sel) palette.accent else palette.inputBg,
                                     border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                     onClick = { vm.setLibFilter(key) },
@@ -2271,7 +2280,7 @@ private fun LibraryTab(
                                 }
                             } else {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = filterShape,
                                     color = if (sel) palette.accent else palette.inputBg,
                                     border = BorderStroke(1.dp, if (sel) palette.accent else palette.cardBorder),
                                     onClick = { vm.setLibFilter(key) },
@@ -2292,7 +2301,7 @@ private fun LibraryTab(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = filterShape,
                         color = if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.card,
                         border = BorderStroke(1.dp, if (searchOpen || state.libQuery.isNotEmpty()) palette.accent else palette.cardBorder),
                         onClick = {
@@ -2312,7 +2321,7 @@ private fun LibraryTab(
                     }
                     if (state.appUpdateTag != null) {
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = filterShape,
                             color = palette.accent,
                             onClick = onOpenUpdate,
                             modifier = Modifier.size(chipH),
@@ -2323,7 +2332,7 @@ private fun LibraryTab(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = filterShape,
                         color = palette.card,
                         border = BorderStroke(1.dp, palette.cardBorder),
                         onClick = onOpenSettings,
@@ -2371,14 +2380,14 @@ private fun LibraryTab(
         // Auto-hiding uniform utility strip: every button & sort chip is exact 32dp tall with exact 6dp gaps!
         AnimatedVisibility(visible = showToolsRow || state.scanningCount != null) {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = hdrPadMod.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     val statsText = if (state.scanningCount != null) I18n.tr(state.lang, "lib_scanning", "n" to state.scanningCount)
                     else I18n.tr(state.lang, "lib_stats", "n" to state.libraryItems.size, "size" to MainViewModel.formatSize(state.totalLibraryBytes))
                     Text(statsText, color = palette.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = filterShape,
                             color = palette.card,
                             border = BorderStroke(1.dp, palette.cardBorder),
                             onClick = {
@@ -2409,7 +2418,7 @@ private fun LibraryTab(
                                 else -> "sort_newest"
                             }
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = filterShape,
                                 color = palette.card,
                                 border = BorderStroke(1.dp, palette.cardBorder),
                                 onClick = { sortMenuOpen = true },
@@ -2447,7 +2456,7 @@ private fun LibraryTab(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = filterShape,
                             color = if (state.selectionMode) palette.accent else palette.card,
                             border = BorderStroke(1.dp, if (state.selectionMode) palette.accent else palette.cardBorder),
                             onClick = { vm.toggleSelectionMode() },
@@ -2464,7 +2473,7 @@ private fun LibraryTab(
                         }
                         Box {
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = filterShape,
                                 color = palette.card,
                                 border = BorderStroke(1.dp, palette.cardBorder),
                                 onClick = { addMenuOpen = true },
@@ -2493,7 +2502,7 @@ private fun LibraryTab(
                             }
                         }
                         Surface(
-                            shape = RoundedCornerShape(9.dp),
+                            shape = filterShape,
                             color = palette.card,
                             border = BorderStroke(1.dp, palette.cardBorder),
                             onClick = vm::refreshLibrary,
@@ -2682,9 +2691,9 @@ private fun LibraryTab(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(2),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(end = if (state.libraryItems.size > 6) 10.dp else 0.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (uiShape.isSquare) 4.dp else 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (uiShape.isSquare) 4.dp else 10.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     gridItems(state.libraryItems, key = { it.id }) { item ->
@@ -2723,6 +2732,8 @@ private fun LibraryTab(
                     accent = palette.accent,
                     cardColor = palette.card,
                     textColor = palette.textPrimary,
+                    firstVisibleOffsetPx = { gridState.firstVisibleItemScrollOffset },
+                    avgItemHeightPx = { gridState.layoutInfo.visibleItemsInfo.firstOrNull()?.size?.height ?: 1 },
                     labelAt = { idx ->
                         if (state.libSort == "name") {
                             state.libraryItems.getOrNull(idx)?.title?.trim()?.firstOrNull()?.uppercase() ?: "${idx + 1}"
@@ -2737,8 +2748,8 @@ private fun LibraryTab(
             Box(modifier = Modifier.fillMaxSize()) {
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 5.dp else 8.dp),
-                    contentPadding = PaddingValues(end = if (state.libraryItems.size > 6) 10.dp else 0.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (uiShape.isSquare) 0.dp else if (isCompact) 5.dp else 8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(state.libraryItems, key = { it.id }) { item ->
@@ -2835,6 +2846,8 @@ private fun LibraryTab(
                     accent = palette.accent,
                     cardColor = palette.card,
                     textColor = palette.textPrimary,
+                    firstVisibleOffsetPx = { listState.firstVisibleItemScrollOffset },
+                    avgItemHeightPx = { listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 1 },
                     labelAt = { idx ->
                         if (state.libSort == "name") {
                             state.libraryItems.getOrNull(idx)?.title?.trim()?.firstOrNull()?.uppercase() ?: "${idx + 1}"
@@ -2938,9 +2951,10 @@ private fun LibraryGridCard(
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val uiShape = LocalUiShape.current
     val filledActive = isCurrent && activeTrackStyle in setOf("theme_fill", "cover_fill", "cover_flow")
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(uiShape.card),
         color = if (filledActive) Color.Transparent else palette.card,
         border = BorderStroke(
             if (selected || isCurrent) 1.5.dp else 1.dp,
@@ -3080,11 +3094,16 @@ private fun LibraryCard(
     onEditTags: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val uiShape = LocalUiShape.current
     val filledActive = isCurrent && activeTrackStyle in setOf("theme_fill", "cover_fill", "cover_flow")
     Surface(
-        shape = RoundedCornerShape(if (compact) 11.dp else 13.dp),
-        color = if (filledActive) Color.Transparent else palette.card,
-        border = BorderStroke(
+        shape = RoundedCornerShape(if (uiShape.isSquare) 0.dp else if (compact) 11.dp else 13.dp),
+        color = if (filledActive) Color.Transparent else if (uiShape.isSquare) Color.Transparent else palette.card,
+        border = if (uiShape.isSquare) {
+            if (isDragged || selected) BorderStroke(1.5.dp, palette.accent)
+            else if (isCurrent && !filledActive) BorderStroke(1.2.dp, palette.accent)
+            else null
+        } else BorderStroke(
             width = if (isDragged || isCurrent || selected) 1.5.dp else 1.dp,
             color = when {
                 isDragged || selected -> palette.accent
@@ -3099,6 +3118,7 @@ private fun LibraryCard(
         },
         modifier = Modifier.fillMaxWidth(),
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (filledActive) {
                 StyledCardBackdrop(
@@ -3112,7 +3132,7 @@ private fun LibraryCard(
                 )
             }
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 10.dp),
+            modifier = Modifier.padding(horizontal = if (uiShape.isSquare) 12.dp else if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (selectionMode) {
@@ -3126,7 +3146,7 @@ private fun LibraryCard(
             Box(
                 modifier = Modifier
                     .size(width = if (compact) 48.dp else 104.dp, height = if (compact) 48.dp else 59.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(uiShape.thumb))
                     .background(Color(0xFF121216)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -3184,7 +3204,7 @@ private fun LibraryCard(
                 if (item.exists) {
                     var menuOpen by remember { mutableStateOf(false) }
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
+                        shape = RoundedCornerShape(uiShape.chip),
                         color = when {
                             filledActive -> Color.White.copy(alpha = 0.24f)
                             isCurrent -> palette.accent
@@ -3231,6 +3251,15 @@ private fun LibraryCard(
             }
         }
         }
+        if (uiShape.isSquare) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.65.dp)
+                    .background(palette.cardBorder.copy(alpha = 0.55f))
+            )
+        }
+        }
     }
 }
 
@@ -3265,7 +3294,13 @@ private fun InlineMiniPlayer(
     val curOnSheetDragStart by rememberUpdatedState(onSheetDragStart)
     val curOnSheetDragDelta by rememberUpdatedState(onSheetDragDelta)
     val curOnSheetDragEnd by rememberUpdatedState(onSheetDragEnd)
-    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val uiShape = LocalUiShape.current
+    // v3.5.1 High-DPI Swipe Fix: scale clamps & fling velocities by density (dp -> px)!
+    val swipeThresholdPx = with(density) { 44.dp.toPx() }
+    val maxSwipePx = with(density) { 104.dp.toPx() }
+    val flingVelPx = with(density) { 380.dp.toPx() }
+    val minFlingDistPx = with(density) { 16.dp.toPx() }
+    val axisSlopPx = with(density) { 8.dp.toPx() }
 
     val totalMs = state.durationMs.coerceAtLeast(1L)
     val fraction = if (dragging) dragFraction else (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
@@ -3295,13 +3330,18 @@ private fun InlineMiniPlayer(
                         if (change.isConsumed) return@detectDragGestures
                         accumX += dragAmount.x
                         accumY += dragAmount.y
-                        if (axis == 0 && (abs(accumX) > 8f || abs(accumY) > 8f)) {
+                        if (axis == 0 && (abs(accumX) > axisSlopPx || abs(accumY) > axisSlopPx)) {
                             axis = if (abs(accumY) >= abs(accumX)) 2 else 1
+                            velocityTracker.resetTracking()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             if (axis == 2) {
                                 curOnSheetDragStart()
-                                velocityTracker.resetTracking()
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 curOnSheetDragDelta(accumY)
+                                change.consume()
+                                return@detectDragGestures
+                            } else {
+                                isHorizontalDragging = true
+                                rawSwipeX = accumX.coerceIn(-maxSwipePx, maxSwipePx)
                                 change.consume()
                                 return@detectDragGestures
                             }
@@ -3309,8 +3349,9 @@ private fun InlineMiniPlayer(
                         when (axis) {
                             1 -> {
                                 change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
                                 isHorizontalDragging = true
-                                rawSwipeX = (rawSwipeX + dragAmount.x).coerceIn(-160f, 160f)
+                                rawSwipeX = accumX.coerceIn(-maxSwipePx, maxSwipePx)
                             }
                             2 -> {
                                 change.consume()
@@ -3322,11 +3363,14 @@ private fun InlineMiniPlayer(
                     onDragEnd = {
                         when (axis) {
                             1 -> {
-                                val dx = rawSwipeX
+                                val dx = accumX
+                                val velX = runCatching { velocityTracker.calculateVelocity().x }.getOrDefault(0f)
                                 isHorizontalDragging = false
                                 rawSwipeX = 0f
-                                if (dx < -swipeThresholdPx) curOnNext()
-                                else if (dx > swipeThresholdPx) curOnPrev()
+                                val nextTrack = dx < -swipeThresholdPx || (velX < -flingVelPx && dx < -minFlingDistPx)
+                                val prevTrack = dx > swipeThresholdPx || (velX > flingVelPx && dx > minFlingDistPx)
+                                if (nextTrack) curOnNext()
+                                else if (prevTrack) curOnPrev()
                             }
                             2 -> {
                                 val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
@@ -3353,7 +3397,7 @@ private fun InlineMiniPlayer(
         Surface(
             color = if (isMiniFilled) Color.Transparent else palette.card,
             border = BorderStroke(1.dp, if (isMiniFilled) Color.White.copy(alpha = 0.24f) else palette.cardBorder),
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+            shape = RoundedCornerShape(topStart = uiShape.miniTop, topEnd = uiShape.miniTop),
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
@@ -3397,7 +3441,7 @@ private fun InlineMiniPlayer(
                             .graphicsLayer { translationX = animSwipeX * 0.45f },
                     ) {
                         Box(
-                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF111115)).clickable { onExpand() },
+                            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(uiShape.thumb)).background(Color(0xFF111115)).clickable { onExpand() },
                             contentAlignment = Alignment.Center,
                         ) {
                             if (item.thumbPath != null && File(item.thumbPath).exists()) {
@@ -3466,8 +3510,9 @@ private fun InlineMiniPlayer(
 
 @Composable
 private fun ModeButton(selected: Boolean, label: String, palette: AppPalette, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val uiShape = LocalUiShape.current
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(uiShape.chip),
         color = if (selected) palette.accent else palette.inputBg,
         border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
         onClick = onClick,
@@ -3484,9 +3529,10 @@ private fun cleanButtonLabel(raw: String): String =
 
 @Composable
 private fun ChoicePill(selected: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
+    val uiShape = LocalUiShape.current
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(uiShape.chip),
             color = if (selected) palette.accent else palette.inputBg,
             border = BorderStroke(1.dp, if (selected) palette.accent else palette.cardBorder),
             onClick = onClick,
@@ -3507,9 +3553,10 @@ private fun ChoicePill(selected: Boolean, label: String, palette: AppPalette, on
 
 @Composable
 private fun OptionChip(checked: Boolean, label: String, palette: AppPalette, onClick: () -> Unit) {
+    val uiShape = LocalUiShape.current
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(
-            shape = RoundedCornerShape(9.dp),
+            shape = RoundedCornerShape(uiShape.chip),
             color = if (checked) palette.accent.copy(alpha = 0.22f) else palette.inputBg,
             border = BorderStroke(1.dp, if (checked) palette.accent else palette.cardBorder),
             onClick = onClick,

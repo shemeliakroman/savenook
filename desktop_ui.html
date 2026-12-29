@@ -260,26 +260,21 @@ body.at-cover_flow .grid-card.playing .icon-btn{
   background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.22);color:#fff;
 }
 
-/* Interactive fast-scrollbar on Library (mounted inside .viewport so it adapts to Mini-Player automatically) */
+/* Interactive fast-scrollbar on Library (v3.5.1: clean floating thumb only, zero background track!) */
 #pageLibrary::-webkit-scrollbar{width:0;height:0}
 .fast-scroll{
   position:absolute;top:10px;right:6px;bottom:10px;width:18px;z-index:22;
-  opacity:.22;transition:opacity .2s;cursor:pointer;
+  opacity:0;transition:opacity .2s;cursor:pointer;
 }
 .fast-scroll:hover,.fast-scroll.active,.fast-scroll.dragging{opacity:1}
-.fast-scroll-track{
-  position:absolute;top:0;bottom:0;right:4px;width:3px;border-radius:99px;
-  background:color-mix(in srgb,var(--text) 10%,transparent);transition:width .15s;
-}
-.fast-scroll.dragging .fast-scroll-track{width:5px}
 .fast-scroll-thumb{
-  position:absolute;top:0;right:3px;width:5px;min-height:38px;border-radius:99px;
+  position:absolute;top:0;right:3px;width:5px;min-height:40px;border-radius:99px;
   background:var(--accent);transition:width .15s;
 }
 .fast-scroll.dragging .fast-scroll-thumb{width:7px;right:2px}
 .fast-scroll-bubble{
   position:absolute;top:0;right:24px;background:var(--card);color:var(--text);
-  border:1px solid var(--border);border-radius:9px;padding:4px 9px;font-size:11.5px;font-weight:700;
+  border:1px solid var(--border);border-radius:9px;padding:4px 10px;font-size:11.5px;font-weight:700;
   white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45);display:none;pointer-events:none;
 }
 .fast-scroll.dragging .fast-scroll-bubble{display:block}
@@ -345,11 +340,11 @@ body.at-cover_flow .grid-card.playing .icon-btn{
 .deck-top{width:100%;display:flex;align-items:center;justify-content:space-between}
 .deck-art-stage{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;cursor:pointer;padding:6px 0}
 .deck-art-frame{
-  height:min(280px,38vh);aspect-ratio:1.42;max-width:94%;border-radius:12px;
+  height:min(285px,40vh);aspect-ratio:1.08;max-width:94%;border-radius:12px;
   background:rgba(0,0,0,.38);box-shadow:0 18px 48px rgba(0,0,0,.55);
   overflow:hidden;display:flex;align-items:center;justify-content:center;
 }
-.deck-art-frame img{height:100%;max-width:100%;object-fit:contain}
+.deck-art-frame img{width:100%;height:100%;object-fit:cover}
 .deck-meta-row{width:100%;display:flex;align-items:center;gap:10px;padding:4px 0}
 .deck-seek-area{width:100%;display:flex;flex-direction:column;gap:4px}
 .deck-bottom-panel{
@@ -375,7 +370,9 @@ body.at-cover_flow .grid-card.playing .icon-btn{
   flex:1;min-height:0;width:100%;max-width:700px;margin:0 auto;
   padding:12px 24px 12px;display:flex;flex-direction:column;gap:10px;
 }
-.stream-top{display:flex;align-items:center;justify-content:space-between}
+.stream-top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.stream-top > :first-child{justify-self:start}
+.stream-top > :last-child{justify-self:end}
 .stream-pill-switch{
   display:inline-flex;align-items:center;padding:3px;border-radius:99px;
   background:rgba(255,255,255,.14);backdrop-filter:blur(8px);
@@ -387,10 +384,14 @@ body.at-cover_flow .grid-card.playing .icon-btn{
 .stream-sw-btn.active{background:rgba(255,255,255,.26)}
 .stream-stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 .stream-art-box{
-  height:min(300px,40vh);aspect-ratio:1.15;max-width:100%;border-radius:14px;overflow:hidden;
+  height:min(300px,40vh);aspect-ratio:1/1;max-width:100%;border-radius:14px;overflow:hidden;
   background:#1a1a22;display:flex;align-items:center;justify-content:center;cursor:pointer;
   box-shadow:0 18px 46px rgba(0,0,0,.5);
 }
+#sSeek.sleek-range{
+  background:linear-gradient(to right, #fff var(--val,0%), rgba(255,255,255,.24) var(--val,0%));
+}
+#sSeek.sleek-range::-webkit-slider-thumb{border-color:#fff}
 .stream-art-box img{width:100%;height:100%;object-fit:cover}
 .stream-lyrics-box{
   width:100%;height:100%;border-radius:16px;background:rgba(0,0,0,.42);
@@ -482,6 +483,65 @@ body.at-cover_flow .grid-card.playing .icon-btn{
 .playout-thumb.deck{justify-content:space-between}
 .playout-thumb.stream{padding:5px 7px;justify-content:space-between}
 .playout-thumb.immersive{background:linear-gradient(135deg,rgba(var(--cov-c1),.7),rgba(var(--cov-c2),.55));justify-content:space-between}
+
+/* Global Retro Square UI Mode (v3.5.1: sharp 90deg AIMP-inspired corners everywhere!) */
+body.shape-square .card,
+body.shape-square .studio-preview-box,
+body.shape-square .studio-hero-btn,
+body.shape-square .pl-banner,
+body.shape-square .grid-card,
+body.shape-square .modal,
+body.shape-square .ctx-menu,
+body.shape-square .batch-bar,
+body.shape-square .player-drawer,
+body.shape-square .stream-lyrics-box,
+body.shape-square .imm-card{border-radius:0!important}
+body.shape-square .seg-tabs,
+body.shape-square .seg-pill,
+body.shape-square .seg-btn,
+body.shape-square .inp,
+body.shape-square .chip,
+body.shape-square .lib-chip,
+body.shape-square .lib-sort-sel,
+body.shape-square .icon-btn,
+body.shape-square .mode-btn,
+body.shape-square .btn-primary,
+body.shape-square .btn-outline,
+body.shape-square .pill-accent,
+body.shape-square .pill-kofi,
+body.shape-square .preview-thumb,
+body.shape-square .track-thumb,
+body.shape-square .play-sq,
+body.shape-square .collage,
+body.shape-square .mini-art,
+body.shape-square .style-card,
+body.shape-square .style-swatch,
+body.shape-square .playout-thumb,
+body.shape-square .theme-chip,
+body.shape-square .icon-opt,
+body.shape-square .icon-opt img,
+body.shape-square .p-icon:not(.lg),
+body.shape-square .p-pill,
+body.shape-square .player-art,
+body.shape-square .deck-art-frame,
+body.shape-square .stream-art-box,
+body.shape-square .stream-pill-switch,
+body.shape-square .stream-sw-btn,
+body.shape-square .stream-pill,
+body.shape-square .imm-capsule,
+body.shape-square .imm-chip,
+body.shape-square .imm-time-badge,
+body.shape-square .fast-scroll-bubble,
+body.shape-square .toast{border-radius:2px!important}
+body.shape-square .fast-scroll-thumb{border-radius:0!important}
+body.shape-square .lib-list{gap:0!important;border-top:1px solid var(--border)}
+body.shape-square .lib-list .track-card{
+  border-radius:0!important;border-left:none;border-right:none;border-top:none;
+  border-bottom:1px solid var(--border);background:transparent;
+}
+body.shape-square .lib-list .track-card:hover{background:color-mix(in srgb,var(--card2) 65%,transparent)}
+body.shape-square .studio-preview-inner .track-card,
+body.shape-square .studio-preview-inner .mini-player{border-radius:0!important}
 
 /* Customization Studio Sub-Overlay */
 .studio-overlay{
@@ -947,7 +1007,6 @@ body.at-cover_flow .grid-card.playing .icon-btn{
       </div>
     </section>
     <div class="fast-scroll hidden" id="libFastScroll">
-      <div class="fast-scroll-track"></div>
       <div class="fast-scroll-thumb" id="libFastThumb"></div>
       <div class="fast-scroll-bubble" id="libFastBubble"></div>
     </div>
@@ -1403,6 +1462,7 @@ function applyCustomizationClasses(){
   const at = s.active_track_style || "border";
   document.body.classList.remove("at-border","at-theme_fill","at-cover_fill","at-cover_flow");
   document.body.classList.add("at-" + at);
+  document.body.classList.toggle("shape-square", (s.ui_shape || "rounded") === "square");
 
   const mp = document.getElementById("miniPlayer");
   if(mp){
@@ -1462,6 +1522,7 @@ function drawActiveSeekbars(squigAmp, studioSquigAmp){
   const frac = isSeeking ? liveSeekFrac : (dur > 0 ? Math.min(1, pos / dur) : 0);
 
   const pStyle = s.seekbar_style || "sleek";
+  const isSquare = (s.ui_shape || "rounded") === "square";
   if(pStyle !== "sleek" && fullPlayerOpen){
     const layout = getActivePlayerLayout();
     const cvId = layout==="deck" ? "dSeekCv" : (layout==="stream" ? "sSeekCv" : (layout==="immersive" ? "iSeekCv" : "pSeekCv"));
@@ -1470,10 +1531,19 @@ function drawActiveSeekbars(squigAmp, studioSquigAmp){
     if(layout==="stream") barAccent = "#ffffff";
     else if(layout==="deck" && (s.player_bg_style==="flow" || s.player_bg_style==="static")){
       const cov = SaveNookFX.getCover();
-      if(cov && cov.c1 && cov.c1 !== "10,10,16") barAccent = `rgb(${cov.c1})`;
+      if(cov && cov.c1 && cov.c1 !== "10,10,16"){
+        const parts = cov.c1.split(",").map(Number);
+        const lum = 0.2126*parts[0] + 0.7152*parts[1] + 0.0722*parts[2];
+        if(lum < 76){
+          const boost = parts.map(c => Math.round(c + (255 - c) * 0.46));
+          barAccent = `rgb(${boost.join(",")})`;
+        } else {
+          barAccent = `rgb(${cov.c1})`;
+        }
+      }
     }
     SaveNookFX.drawSeekCanvas(cv, {
-      style: pStyle, frac, accent: barAccent, bars: curWaveform,
+      style: pStyle, frac, accent: barAccent, bars: curWaveform, square: isSquare,
       inactive: layout==="immersive" ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.22)",
       dragging: cv && cv._dragging, amp: squigAmp,
     });
@@ -1483,7 +1553,7 @@ function drawActiveSeekbars(squigAmp, studioSquigAmp){
     const cv = document.getElementById("miniSeekCv");
     const mFilled = (s.mini_player_style || "default") !== "default";
     SaveNookFX.drawSeekCanvas(cv, {
-      style: mStyle, frac, accent: mFilled ? "#ffffff" : acc, bars: curWaveform, slim: true,
+      style: mStyle, frac, accent: mFilled ? "#ffffff" : acc, bars: curWaveform, slim: true, square: isSquare,
       inactive: mFilled ? "rgba(255,255,255,0.28)" : (S.theme.mode === "light" ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.22)"),
       dragging: cv && cv._dragging, amp: squigAmp,
     });
@@ -1495,7 +1565,7 @@ function drawActiveSeekbars(squigAmp, studioSquigAmp){
       const mpFilled = (s.mini_player_style || "default") !== "default";
       SaveNookFX.drawSeekCanvas(stMiniCv, {
         style: mStyle, frac: 0.42, accent: mpFilled ? "#ffffff" : acc,
-        bars: demoBars, slim: true,
+        bars: demoBars, slim: true, square: isSquare,
         inactive: mpFilled ? "rgba(255,255,255,0.30)" : (S.theme.mode === "light" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)"),
         amp: studioSquigAmp ?? squigAmp,
       });
@@ -1504,7 +1574,7 @@ function drawActiveSeekbars(squigAmp, studioSquigAmp){
     if(stFullCv){
       SaveNookFX.drawSeekCanvas(stFullCv, {
         style: pStyle, frac: 0.56, accent: acc,
-        bars: demoBars, slim: false,
+        bars: demoBars, slim: false, square: isSquare,
         inactive: S.theme.mode === "light" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.24)",
         amp: studioSquigAmp ?? squigAmp,
       });
@@ -1570,7 +1640,7 @@ async function init(){
         playerThemeVisible: !!(fullPlayerOpen && curItem && curItem.kind !== "video" && lay !== "immersive" && pbg === "theme" && S && S.theme && S.theme.animated),
         hasSquiggly: (fullPlayerOpen && s.seekbar_style === "squiggly") || (!!curItem && s.mini_seekbar_style === "squiggly"),
         studioHasSquiggly: studioOpen && (s.seekbar_style === "squiggly" || s.mini_seekbar_style === "squiggly"),
-        seekSig: `${curItem?curItem.id:""}|${Math.round(pos*4)}|${isSeeking?liveSeekFrac.toFixed(3):""}|${s.seekbar_style}|${s.mini_seekbar_style}|${lay}|${fullPlayerOpen?1:0}`,
+        seekSig: `${curItem?curItem.id:""}|${Math.round(pos*4)}|${isSeeking?liveSeekFrac.toFixed(3):""}|${s.seekbar_style}|${s.mini_seekbar_style}|${s.ui_shape}|${lay}|${fullPlayerOpen?1:0}`,
         drawSeekbars: drawActiveSeekbars,
       };
     });
@@ -3027,6 +3097,7 @@ function renderStudio(){
   const mpStyle = s.mini_player_style || "default";
   const pbgStyle = s.player_bg_style || "flow";
   const pLayout = s.player_layout || "classic";
+  const uiShape = s.ui_shape || "rounded";
   const fm = s.flow_motion || "playing";
   const skStyle = s.seekbar_style || "sleek";
   const mskStyle = s.mini_seekbar_style || "sleek";
@@ -3124,6 +3195,21 @@ function renderStudio(){
           <button class="theme-chip" style="background:${th.card};color:${th.text};border-color:${s.theme===th.id?th.accent:th.border}" onclick="setSetting({theme:'${th.id}'})">
             <span class="dot" style="background:${th.accent}"></span>
             <span>${esc(t("theme_"+th.id))}</span>
+          </button>
+        `).join("")}
+      </div>
+    </div>
+
+    <!-- 2b. Interface Shape (Rounded vs Retro Square) -->
+    <div class="card">
+      <div class="card-title">${esc(t("ui_shape_label"))}</div>
+      <div class="style-grid" style="grid-template-columns:1fr 1fr">
+        ${[["rounded","shape_rounded"],["square","shape_square"]].map(([k,tk])=>`
+          <button class="style-card ${uiShape===k?"active":""}" style="border-radius:${k==="square"?"0px":"12px"}" onclick="setSetting({ui_shape:'${k}'})">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span style="width:18px;height:18px;border:2px solid var(--accent);background:color-mix(in srgb,var(--accent) 24%,transparent);border-radius:${k==="square"?"0px":"6px"};flex-shrink:0"></span>
+              <span style="font-size:12.5px;font-weight:700">${esc(t(tk))}</span>
+            </div>
           </button>
         `).join("")}
       </div>
