@@ -512,6 +512,9 @@ fun DeckAudioPlayerLayout(
                     )
                 }
             }
+            if (state.upNextDrawerEnabled) {
+                Spacer(Modifier.height(32.dp))
+            }
         }
     }
 }
@@ -963,34 +966,38 @@ fun StreamAudioPlayerLayout(
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+        if (state.upNextDrawerEnabled) {
+            Spacer(Modifier.height(14.dp))
 
-        // Bottom "Up Next" handle (EXACT Photo #2!)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable { onOpenQueue() }
-                .padding(vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
+            // Bottom "Up Next" handle (EXACT Photo #2 — triggers interactive 1:1 Up Next drawer!)
+            Column(
                 modifier = Modifier
-                    .width(34.dp)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.34f))
-            )
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenQueue() }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.34f))
+                )
+                Spacer(Modifier.height(6.dp))
+                val upLabel = nextTrack?.title ?: "${I18n.tr(state.lang, "player_playlist")} (${state.playerQueue.size})"
+                Text(
+                    text = upLabel,
+                    color = Color.White.copy(alpha = 0.88f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
             Spacer(Modifier.height(6.dp))
-            val upLabel = nextTrack?.title ?: "${I18n.tr(state.lang, "player_playlist")} (${state.playerQueue.size})"
-            Text(
-                text = upLabel,
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -1440,6 +1447,9 @@ fun ImmersiveAudioPlayerLayout(
                         DropdownMenuItem(text = { Text(I18n.tr(state.lang, "sleep_min", "n" to m), color = Color.White) }, onClick = { sleepOpen = false; onSetSleep(m, false) })
                     }
                 }
+            }
+            if (state.upNextDrawerEnabled) {
+                Spacer(Modifier.height(32.dp))
             }
         }
     }

@@ -898,7 +898,7 @@ class DesktopController:
             a += ["-f", f"ba[language^={a_lang}]/ba/b" if a_lang and a_lang != "auto" else "ba/b"]
             a += ["-x", "--audio-format", fmt.lower(), "--audio-quality", aq]
             if self.s.get("loudnorm"):
-                a += ["--postprocessor-args", "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"]
+                a += ["--postprocessor-args", "ExtractAudio+ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"]
             if s["thumb"] and fmt != "WAV":
                 a += ["--embed-thumbnail", "--embed-metadata"]
             elif s["thumb"]:

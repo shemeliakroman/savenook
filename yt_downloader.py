@@ -36,7 +36,7 @@ import themes
 import win_native
 
 APP_NAME = "SaveNook"
-APP_VERSION = "3.6.0"
+APP_VERSION = "3.6.1"
 REPO = "shemeliakroman/savenook"
 KOFI_URL = "https://ko-fi.com/romashka12"
 _APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home())))
@@ -247,6 +247,8 @@ DEFAULTS = {
     "swipe_actions_enabled": True,
     "swipe_left_action": "play_next",
     "swipe_right_action": "favorite",
+    "up_next_drawer": True,
+    "lib_group_bar_open": False,
 }
 
 
@@ -3284,7 +3286,7 @@ class App(ctk.CTk):
             a += ["-f", f"ba[language^={a_lang}]/ba/b" if a_lang and a_lang != "auto" else "ba/b"]
             a += ["-x", "--audio-format", fmt.lower(), "--audio-quality", aq]
             if self.s.get("loudnorm"):
-                a += ["--postprocessor-args", "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"]
+                a += ["--postprocessor-args", "ExtractAudio+ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"]
             if s["thumb"] and fmt != "WAV":
                 a += ["--embed-thumbnail", "--embed-metadata"]
             elif s["thumb"]:

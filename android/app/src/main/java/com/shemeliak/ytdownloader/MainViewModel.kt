@@ -81,8 +81,11 @@ data class UiState(
     val floatingBtnAction: String = "sheet",   // sheet | audio | video
     val floatingBtnAutohide: Boolean = true,
     val overlayPermGranted: Boolean = false,
-    val accessibilityPermGranted: Boolean = false,
     val libGroupBy: String = "none",           // none | folder | artist | recent | top
+    val libGroupBarOpen: Boolean = false,
+    val upNextDrawerEnabled: Boolean = true,
+    val initialLibraryLoaded: Boolean = false,
+    val allAudioItems: List<MediaItem> = emptyList(),
     val playlistPickerOpen: Boolean = false,
     val playlistPickerLoading: Boolean = false,
     val playlistPickerTitle: String = "",
@@ -282,8 +285,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             floatingBtnAction = prefs.getString("floating_btn_action", "sheet") ?: "sheet",
             floatingBtnAutohide = prefs.getBoolean("floating_btn_autohide", true),
             overlayPermGranted = Settings.canDrawOverlays(app),
-            accessibilityPermGranted = OneClickAccessibilityService.isEnabled(app),
             libGroupBy = prefs.getString("lib_group_by", "none") ?: "none",
+            libGroupBarOpen = prefs.getBoolean("lib_group_bar_open", false) ||
+                (prefs.getString("lib_group_by", "none") ?: "none") != "none",
+            upNextDrawerEnabled = prefs.getBoolean("up_next_drawer", true),
             loudnorm = prefs.getBoolean("loudnorm", false),
             autoLyrics = prefs.getBoolean("auto_lyrics", true),
             cookiesLoaded = File(app.filesDir, "cookies.txt").exists(),
@@ -1120,12 +1125,10 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun refreshFloatingPermissions() {
         val ov = Settings.canDrawOverlays(app)
-        val a11y = OneClickAccessibilityService.isEnabled(app)
         val running = FloatingDownloadService.isRunning
         _ui.update {
             it.copy(
                 overlayPermGranted = ov,
-                accessibilityPermGranted = a11y,
                 floatingBtnEnabled = running && ov,
             )
         }
@@ -1143,7 +1146,6 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             it.copy(
                 floatingBtnEnabled = enable,
                 overlayPermGranted = ov,
-                accessibilityPermGranted = OneClickAccessibilityService.isEnabled(app),
             )
         }
         return true
@@ -1159,6 +1161,18 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         val next = !_ui.value.floatingBtnAutohide
         prefs.edit().putBoolean("floating_btn_autohide", next).apply()
         _ui.update { it.copy(floatingBtnAutohide = next) }
+    }
+
+    fun toggleLibGroupBar() {
+        val next = !_ui.value.libGroupBarOpen
+        prefs.edit().putBoolean("lib_group_bar_open", next).apply()
+        _ui.update { it.copy(libGroupBarOpen = next) }
+    }
+
+    fun toggleUpNextDrawer() {
+        val next = !_ui.value.upNextDrawerEnabled
+        prefs.edit().putBoolean("up_next_drawer", next).apply()
+        _ui.update { it.copy(upNextDrawerEnabled = next) }
     }
 
     fun setLibGroupBy(group: String) {
@@ -2206,13 +2220,16 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             val bytes = list.sumOf { it.sizeBytes }
             val pls = libraryRepo.listPlaylists()
             val hasDev = libraryRepo.hasDeviceItems()
+            val allAud = libraryRepo.listItems("audio", "", s.libSort).filter { it.exists }
             _ui.update {
                 it.copy(
                     libraryItems = list,
+                    allAudioItems = allAud,
                     totalLibraryCount = total,
                     totalLibraryBytes = bytes,
                     playlists = pls,
                     hasDeviceItems = hasDev,
+                    initialLibraryLoaded = true,
                 )
             }
         }
@@ -2434,6 +2451,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                 toastMessage = I18n.tr(it.lang, "queued_end"),
             )
         }
+    }
+
+    fun movePlayerQueueItem(fromIdx: Int, toIdx: Int) {
+        val curQ = _ui.value.playerQueue
+        if (fromIdx !in curQ.indices || toIdx !in curQ.indices || fromIdx == toIdx) return
+        val nextQ = curQ.toMutableList().apply {
+            val moved = removeAt(fromIdx)
+            add(toIdx, moved)
+        }
+        val p = mediaController
+        if (p != null && p.mediaItemCount == curQ.size) {
+            runCatching { p.moveMediaItem(fromIdx, toIdx) }
+        }
+        _ui.update { it.copy(playerQueue = nextQ) }
     }
 
     private fun buildQueueFor(item: MediaItem): List<MediaItem> {

@@ -12,6 +12,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +21,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,8 +60,11 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -102,6 +107,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -136,7 +142,9 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -304,6 +312,8 @@ fun PlayerScreen(
     onSeekBy: (Long) -> Unit,
     onStepQueue: (Int) -> Unit,
     onSelectQueueItem: (MediaItem) -> Unit,
+    onSelectQueueWithList: (MediaItem, List<MediaItem>) -> Unit = { it, _ -> onSelectQueueItem(it) },
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onSetSpeed: (Float) -> Unit,
     onTempSpeed: (Float) -> Unit,
     onToggleSubs: () -> Unit,
@@ -345,7 +355,39 @@ fun PlayerScreen(
         derivedStateOf { !isAudio && (isInPipMode || curExpandProgress() > 0.5f) }
     }
 
-    BackHandler(enabled = backEnabled) { onClose() }
+    val upNextScope = rememberCoroutineScope()
+    val upNextAnim = remember { Animatable(0f) }
+    val upNextVisible by remember { derivedStateOf { upNextAnim.value > 0.002f } }
+    val upNextOpen by remember { derivedStateOf { upNextAnim.value > 0.5f } }
+    var upNextTab by remember { mutableStateOf("queue") } // queue | all | fav | artist | shuffle
+    var upNextShuffleSeed by remember { mutableIntStateOf(0) }
+    val upNextTravelPx = with(density) { (LocalConfiguration.current.screenHeightDp.dp.toPx() * 0.62f).coerceAtLeast(320f) }
+    val curUpNextEnabled by rememberUpdatedState(state.upNextDrawerEnabled && isAudio && !isInPipMode)
+
+    LaunchedEffect(state.fullPlayerOpen, state.upNextDrawerEnabled, isAudio) {
+        if (!state.fullPlayerOpen || !state.upNextDrawerEnabled || !isAudio) {
+            if (upNextAnim.value > 0f) upNextAnim.snapTo(0f)
+        }
+    }
+
+    fun animateUpNext(open: Boolean, initialVel: Float = 0f) {
+        val target = if (open) 1f else 0f
+        upNextScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (state.reducedMotion) {
+                upNextAnim.snapTo(target)
+            } else {
+                upNextAnim.animateTo(
+                    targetValue = target,
+                    initialVelocity = initialVel,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = backEnabled) {
+        if (upNextOpen) animateUpNext(false) else onClose()
+    }
 
     DisposableEffect(isAudio, hideSystemBars, keepScreenLit) {
         val activity = context.findActivity()
@@ -539,7 +581,7 @@ fun PlayerScreen(
             .then(
                 if (isAudio && !isInPipMode) {
                     Modifier.pointerInput(item.id) {
-                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet drag
+                        var axis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet drag, 3 = Up Next drawer drag
                         var accumX = 0f
                         var accumY = 0f
                         val velocityTracker = VelocityTracker()
@@ -557,15 +599,27 @@ fun PlayerScreen(
                                 accumX += dragAmount.x
                                 accumY += dragAmount.y
                                 if (axis == 0 && (abs(accumX) > axisSlopPx || abs(accumY) > axisSlopPx)) {
-                                    axis = if (abs(accumY) >= abs(accumX)) 2 else 1
-                                    velocityTracker.resetTracking()
-                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                    if (axis == 2) {
+                                    if (abs(accumY) >= abs(accumX)) {
+                                        if (curUpNextEnabled && (upNextAnim.value > 0.01f || accumY < 0f)) {
+                                            axis = 3
+                                            velocityTracker.resetTracking()
+                                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                            val nextVal = (upNextAnim.value - accumY / upNextTravelPx).coerceIn(0f, 1f)
+                                            upNextScope.launch(start = CoroutineStart.UNDISPATCHED) { upNextAnim.snapTo(nextVal) }
+                                            change.consume()
+                                            return@detectDragGestures
+                                        }
+                                        axis = 2
+                                        velocityTracker.resetTracking()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         curOnSheetDragStart()
                                         curOnSheetDragDelta(accumY)
                                         change.consume()
                                         return@detectDragGestures
                                     } else {
+                                        axis = 1
+                                        velocityTracker.resetTracking()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         isSwipeXDragging = true
                                         rawSwipeX = accumX.coerceIn(-maxSwipePx, maxSwipePx)
                                         change.consume()
@@ -583,6 +637,12 @@ fun PlayerScreen(
                                         change.consume()
                                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                                         curOnSheetDragDelta(dragAmount.y)
+                                    }
+                                    3 -> {
+                                        change.consume()
+                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                        val nextVal = (upNextAnim.value - dragAmount.y / upNextTravelPx).coerceIn(0f, 1f)
+                                        upNextScope.launch(start = CoroutineStart.UNDISPATCHED) { upNextAnim.snapTo(nextVal) }
                                     }
                                 }
                             },
@@ -605,6 +665,15 @@ fun PlayerScreen(
                                         val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
                                         curOnSheetDragEnd(velY)
                                     }
+                                    3 -> {
+                                        val velY = runCatching { velocityTracker.calculateVelocity().y }.getOrDefault(0f)
+                                        val open = when {
+                                            velY < -flingVelPx -> true
+                                            velY > flingVelPx -> false
+                                            else -> upNextAnim.value > 0.35f
+                                        }
+                                        animateUpNext(open, (-velY / upNextTravelPx).coerceIn(-6f, 6f))
+                                    }
                                 }
                                 axis = 0
                             },
@@ -614,6 +683,8 @@ fun PlayerScreen(
                                     rawSwipeX = 0f
                                 } else if (axis == 2) {
                                     curOnSheetDragEnd(0f)
+                                } else if (axis == 3) {
+                                    animateUpNext(upNextAnim.value > 0.5f)
                                 }
                                 axis = 0
                             },
@@ -770,7 +841,7 @@ fun PlayerScreen(
                 onShare = { onShare(item) },
                 onOpenLyrics = { lyricsOpen = true; onLoadLyrics() },
                 onOpenEq = { eqOpen = true },
-                onOpenQueue = { playlistOpen = true },
+                onOpenQueue = { if (state.upNextDrawerEnabled) animateUpNext(true) else playlistOpen = true },
                 onSetSleep = onSetSleep,
                 onSelectAudioTrack = onSelectAudioTrack,
                 onVolumeScrub = onVolumeScrub,
@@ -863,7 +934,7 @@ fun PlayerScreen(
                             onShare = { onShare(item) },
                             onOpenLyrics = { lyricsOpen = true; onLoadLyrics() },
                             onOpenEq = { eqOpen = true },
-                            onOpenQueue = { playlistOpen = true },
+                            onOpenQueue = { if (state.upNextDrawerEnabled) animateUpNext(true) else playlistOpen = true },
                             onSetSleep = onSetSleep,
                             onSelectAudioTrack = onSelectAudioTrack,
                             onVolumeScrub = onVolumeScrub,
@@ -899,7 +970,7 @@ fun PlayerScreen(
                             onAdjustLyricsOffset = onAdjustLyricsOffset,
                             onOpenLyricsEditor = onOpenLyricsEditor,
                             onOpenEq = { eqOpen = true },
-                            onOpenQueue = { playlistOpen = true },
+                            onOpenQueue = { if (state.upNextDrawerEnabled) animateUpNext(true) else playlistOpen = true },
                             onSetSleep = onSetSleep,
                             onSelectAudioTrack = onSelectAudioTrack,
                             onVolumeScrub = onVolumeScrub,
@@ -1101,7 +1172,10 @@ fun PlayerScreen(
                             }
                         }
                     }
-                    IconButton(onClick = { bumpInteraction(); playlistOpen = true }) {
+                    IconButton(onClick = {
+                        bumpInteraction()
+                        if (isAudio && state.upNextDrawerEnabled) animateUpNext(true) else playlistOpen = true
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = I18n.tr(state.lang, "player_playlist"), tint = Color.White)
                     }
                 }
@@ -1362,6 +1436,489 @@ fun PlayerScreen(
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.width(36.dp),
                             )
+                        }
+                        if (state.upNextDrawerEnabled) {
+                            Spacer(Modifier.height(30.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sleek bottom "Up Next" handle pill for Classic / Deck / Immersive layouts (Stream already has its own integrated bar!)
+        if (isAudio && !isInPipMode && state.upNextDrawerEnabled && activeAudioLayout != "stream" && !upNextOpen) {
+            val nextItem = remember(state.playerQueue, item.id) {
+                if (state.playerQueue.size <= 1) null
+                else {
+                    val idx = state.playerQueue.indexOfFirst { it.id == item.id }
+                    if (idx >= 0) state.playerQueue[(idx + 1) % state.playerQueue.size] else state.playerQueue.firstOrNull()
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 4.dp)
+                    .graphicsLayer { alpha = (1f - upNextAnim.value * 2.5f).coerceIn(0f, 1f) }
+                    .clip(RoundedCornerShape(if (uiShape.isSquare) 2.dp else 12.dp))
+                    .clickable { animateUpNext(true) }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.36f)),
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = nextItem?.title ?: "${I18n.tr(state.lang, "player_playlist")} (${state.playerQueue.size})",
+                    color = Color.White.copy(alpha = 0.78f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Interactive 1:1 Swipe-Up "Up Next" Drawer (YT Music style — works in ALL 4 player layouts!)
+        if (isAudio && !isInPipMode && state.upNextDrawerEnabled && upNextVisible) {
+            val p = upNextAnim.value.coerceIn(0f, 1f)
+            val drawerBg = if (state.glassMode) Color(0xE00F0F16) else Color(0xF80D0D13)
+            val drawerList = remember(
+                upNextTab,
+                upNextShuffleSeed,
+                state.playerQueue,
+                state.allAudioItems,
+                item.id,
+                item.channel,
+            ) {
+                val pool = state.allAudioItems.ifEmpty { state.playerQueue }
+                when (upNextTab) {
+                    "all" -> pool
+                    "fav" -> pool.filter { it.favorite }
+                    "artist" -> if (item.channel.isNotBlank()) pool.filter { it.channel.equals(item.channel, ignoreCase = true) } else pool
+                    "shuffle" -> {
+                        val rest = pool.filter { it.id != item.id }.shuffled(java.util.Random(upNextShuffleSeed.toLong() + 17L))
+                        listOf(item) + rest
+                    }
+                    else -> state.playerQueue.ifEmpty { pool }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = p }
+                    .background(Color.Black.copy(alpha = 0.62f * p)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = (1f - p) * screenHeightPx * 0.42f
+                        },
+                ) {
+                    // Compact Top Player Header (just like YouTube Music — drag down here to close drawer 1:1!)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        glowPrimary.copy(alpha = 0.50f),
+                                        glowDeep.copy(alpha = 0.88f),
+                                        Color(0xF60B0B10),
+                                    )
+                                )
+                            )
+                            .pointerInput("upNextTopDrag") {
+                                val vt = VelocityTracker()
+                                detectVerticalDragGestures(
+                                    onDragStart = { vt.resetTracking() },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        vt.addPosition(change.uptimeMillis, change.position)
+                                        val nextVal = (upNextAnim.value - dragAmount / upNextTravelPx).coerceIn(0f, 1f)
+                                        upNextScope.launch(start = CoroutineStart.UNDISPATCHED) { upNextAnim.snapTo(nextVal) }
+                                    },
+                                    onDragEnd = {
+                                        val vy = runCatching { vt.calculateVelocity().y }.getOrDefault(0f)
+                                        val stayOpen = when {
+                                            vy > flingVelPx -> false
+                                            vy < -flingVelPx -> true
+                                            else -> upNextAnim.value > 0.55f
+                                        }
+                                        animateUpNext(stayOpen, (-vy / upNextTravelPx).coerceIn(-6f, 6f))
+                                    },
+                                    onDragCancel = { animateUpNext(upNextAnim.value > 0.55f) },
+                                )
+                            }
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            // Compact track identity row
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                IconButton(onClick = { animateUpNext(false) }, modifier = Modifier.size(34.dp)) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse", tint = Color.White, modifier = Modifier.size(26.dp))
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(if (uiShape.isSquare) 2.dp else 10.dp))
+                                        .background(Color(0xFF1F1F28)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (!item.thumbPath.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = File(item.thumbPath),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.channel.isNotBlank()) {
+                                        Text(
+                                            text = item.channel,
+                                            color = Color(0xFFC2C2D0),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        imageVector = if (item.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = if (item.favorite) accent else Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // Compact seekbar + timestamps
+                            CustomSeekBar(
+                                style = state.seekbarStyle,
+                                fraction = currentFraction,
+                                accent = Color.White,
+                                waveform = state.currentWaveform,
+                                isPlaying = state.isPlaying,
+                                reducedMotion = state.reducedMotion,
+                                inactiveColor = Color.White.copy(alpha = 0.24f),
+                                trackHeight = 4.dp,
+                                thumbRadius = 6.dp,
+                                modifier = Modifier.fillMaxWidth(),
+                                onScrub = { v -> draggingSeek = true; dragFraction = v },
+                                onScrubFinished = { v -> draggingSeek = false; onSeekTo((v * totalMs).toLong()) },
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(MainViewModel.formatDuration(displayedPosSec), color = Color(0xFFB8B8C4), fontSize = 11.sp)
+                                Text(MainViewModel.formatDuration(totalSec), color = Color(0xFFB8B8C4), fontSize = 11.sp)
+                            }
+
+                            Spacer(Modifier.height(6.dp))
+
+                            // Full YT Music transport row right at the top!
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                IconButton(onClick = onToggleShuffle, modifier = Modifier.size(38.dp)) {
+                                    Icon(Icons.Default.Shuffle, contentDescription = null, tint = if (state.shuffle) accent else Color.White, modifier = Modifier.size(21.dp))
+                                }
+                                IconButton(onClick = { onStepQueue(-1) }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(30.dp))
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White,
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier.size(54.dp),
+                                    onClick = onTogglePlayPause,
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = "Play/Pause",
+                                            tint = Color(0xFF0E0E14),
+                                            modifier = Modifier.size(30.dp),
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onStepQueue(1) }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(30.dp))
+                                }
+                                IconButton(onClick = onCycleRepeat, modifier = Modifier.size(38.dp)) {
+                                    Icon(
+                                        imageVector = if (state.repeatMode == "one") Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                        contentDescription = null,
+                                        tint = if (state.repeatMode != "off") accent else Color.White,
+                                        modifier = Modifier.size(21.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Rising Up Next Track Panel (~62% height)
+                    val sheetTopCorner = if (uiShape.isSquare) 0.dp else 18.dp
+                    Surface(
+                        shape = RoundedCornerShape(topStart = sheetTopCorner, topEnd = sheetTopCorner),
+                        color = drawerBg,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .navigationBarsPadding(),
+                        ) {
+                            // Draggable sheet handle & title row
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pointerInput("upNextHandleDrag") {
+                                        val vt = VelocityTracker()
+                                        detectVerticalDragGestures(
+                                            onDragStart = { vt.resetTracking() },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                vt.addPosition(change.uptimeMillis, change.position)
+                                                val nextVal = (upNextAnim.value - dragAmount / upNextTravelPx).coerceIn(0f, 1f)
+                                                upNextScope.launch(start = CoroutineStart.UNDISPATCHED) { upNextAnim.snapTo(nextVal) }
+                                            },
+                                            onDragEnd = {
+                                                val vy = runCatching { vt.calculateVelocity().y }.getOrDefault(0f)
+                                                val stayOpen = when {
+                                                    vy > flingVelPx -> false
+                                                    vy < -flingVelPx -> true
+                                                    else -> upNextAnim.value > 0.55f
+                                                }
+                                                animateUpNext(stayOpen, (-vy / upNextTravelPx).coerceIn(-6f, 6f))
+                                            },
+                                            onDragCancel = { animateUpNext(upNextAnim.value > 0.55f) },
+                                        )
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .width(36.dp)
+                                        .height(3.5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.28f)),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "${I18n.tr(state.lang, "player_playlist")} · ${drawerList.size}",
+                                        color = Color.White,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(uiShape.chip),
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        onClick = {
+                                            upNextTab = "shuffle"
+                                            upNextShuffleSeed++
+                                        },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(Icons.Default.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                            Text(I18n.tr(state.lang, "up_next_tab_shuffle"), color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Local filter chips row (Queue / All / Favorites / This artist / Shuffle)
+                            val filterTabs = buildList {
+                                add("queue" to "up_next_tab_queue")
+                                add("all" to "up_next_tab_all")
+                                add("fav" to "up_next_tab_fav")
+                                if (item.channel.isNotBlank()) add("artist" to "up_next_tab_artist")
+                                add("shuffle" to "up_next_tab_shuffle")
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                filterTabs.forEach { (tabKey, trKey) ->
+                                    val sel = upNextTab == tabKey
+                                    Surface(
+                                        shape = RoundedCornerShape(if (uiShape.isSquare) 2.dp else 18.dp),
+                                        color = if (sel) Color.White else Color.White.copy(alpha = 0.10f),
+                                        border = BorderStroke(1.dp, if (sel) Color.White else Color.White.copy(alpha = 0.14f)),
+                                        onClick = {
+                                            upNextTab = tabKey
+                                            if (tabKey == "shuffle") upNextShuffleSeed++
+                                        },
+                                    ) {
+                                        Text(
+                                            text = I18n.tr(state.lang, trKey),
+                                            color = if (sel) Color(0xFF0E0E14) else Color.White.copy(alpha = 0.90f),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+
+                            if (drawerList.isEmpty()) {
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Text(I18n.tr(state.lang, "up_next_empty"), color = Color(0xFF9C9CAA), fontSize = 13.sp)
+                                }
+                            } else {
+                                val listState = rememberLazyListState()
+                                LazyColumn(
+                                    state = listState,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                ) {
+                                    itemsIndexed(drawerList, key = { idx, tr -> "${upNextTab}_${tr.id}_$idx" }) { idx, track ->
+                                        val isCur = track.id == item.id
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(uiShape.chip))
+                                                .background(if (isCur) accent.copy(alpha = 0.18f) else Color.Transparent)
+                                                .clickable {
+                                                    if (upNextTab == "queue") {
+                                                        onSelectQueueItem(track)
+                                                    } else {
+                                                        onSelectQueueWithList(track, drawerList)
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(46.dp)
+                                                    .clip(RoundedCornerShape(uiShape.thumb))
+                                                    .background(Color(0xFF1F1F28)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (!track.thumbPath.isNullOrBlank()) {
+                                                    AsyncImage(
+                                                        model = File(track.thumbPath),
+                                                        contentDescription = null,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = Color(0xFF9C9CAA), modifier = Modifier.size(20.dp))
+                                                }
+                                                if (isCur) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(Color.Black.copy(alpha = 0.52f)),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        AnimatedEqualizerBars(
+                                                            isPlaying = state.isPlaying,
+                                                            color = Color.White,
+                                                            reducedMotion = state.reducedMotion,
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.width(11.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = track.title,
+                                                    color = if (isCur) accent else Color.White,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (isCur) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val meta = listOfNotNull(
+                                                    track.channel.takeIf { it.isNotBlank() },
+                                                    track.durationSec.takeIf { it > 0L }?.let { MainViewModel.formatDuration(it) },
+                                                ).joinToString(" · ")
+                                                if (meta.isNotBlank()) {
+                                                    Text(
+                                                        text = meta,
+                                                        color = Color(0xFF9E9EAC),
+                                                        fontSize = 11.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            if (upNextTab == "queue" && drawerList.size > 1) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (idx > 0) {
+                                                        IconButton(
+                                                            onClick = { onMoveQueueItem(idx, idx - 1) },
+                                                            modifier = Modifier.size(28.dp),
+                                                        ) {
+                                                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = null, tint = Color(0xFFA0A0B0), modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                    if (idx < drawerList.lastIndex) {
+                                                        IconButton(
+                                                            onClick = { onMoveQueueItem(idx, idx + 1) },
+                                                            modifier = Modifier.size(28.dp),
+                                                        ) {
+                                                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = Color(0xFFA0A0B0), modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

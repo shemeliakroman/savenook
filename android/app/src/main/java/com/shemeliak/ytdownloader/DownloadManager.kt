@@ -774,7 +774,7 @@ object DownloadManager {
     }
 
     private fun executeSingleParams(params: DownloadParams) {
-        val stagingRoot = File(app.getExternalFilesDir("staging") ?: app.filesDir, "jobs").apply { mkdirs() }
+        val stagingRoot = File(app.cacheDir, "staging/jobs").apply { mkdirs() }
         var okUrls = 0
         val savedItems = mutableListOf<MediaItem>()
         var lastErrorMsg: String? = null
@@ -1332,7 +1332,7 @@ object DownloadManager {
                 args.addAll(listOf("--audio-quality", aq))
             }
             if (params.loudnorm) {
-                args.addAll(listOf("--postprocessor-args", "ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"))
+                args.addAll(listOf("--postprocessor-args", "ExtractAudio+ffmpeg:-af loudnorm=I=-14:TP=-1.5:LRA=11"))
             }
             if (params.embedThumbTags && !isSpotify) {
                 args.add("--embed-metadata")

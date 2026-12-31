@@ -28,6 +28,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -109,6 +111,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LocalCafe
 import androidx.compose.material.icons.filled.MoreVert
@@ -786,6 +789,8 @@ class MainActivity : ComponentActivity() {
                             onSeekBy = vm::seekBy,
                             onStepQueue = vm::stepQueue,
                             onSelectQueueItem = { vm.playItem(it, forceFullScreen = true) },
+                            onSelectQueueWithList = { item, list -> vm.playItem(item, forceFullScreen = true, overrideQueue = list) },
+                            onMoveQueueItem = vm::movePlayerQueueItem,
                             onSetSpeed = vm::setPlaybackSpeed,
                             onTempSpeed = vm::setTemporarySpeed,
                             onToggleSubs = vm::toggleSubtitles,
@@ -1274,6 +1279,18 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+
+                    // Fast branded Launch Splash Overlay synced to first library load
+                    var splashDismissed by remember { mutableStateOf(false) }
+                    if (!splashDismissed && !isInPip) {
+                        LaunchSplashOverlay(
+                            palette = palette,
+                            iconId = state.iconId,
+                            reducedMotion = state.reducedMotion,
+                            libraryReady = state.initialLibraryLoaded,
+                            onFinished = { splashDismissed = true },
+                        )
+                    }
                 }
             }
             }
@@ -1606,9 +1623,9 @@ private fun SettingsScreen(
                     }
                 }
 
-                // 2b. Floating 1-Click Button over YouTube / TikTok / Chrome (100% configurable + guided 2-step wizard!)
+                // 2b. Floating Quick Download Button (Overlay-only, zero AccessibilityService!)
                 SettingsCard(title = I18n.tr(state.lang, "float_btn_title"), palette = palette) {
-                    Text(I18n.tr(state.lang, "float_btn_sub"), color = palette.textMuted, fontSize = 11.5.sp)
+                    Text(I18n.tr(state.lang, "float_btn_sub_v2"), color = palette.textMuted, fontSize = 11.5.sp)
                     SettingsSwitchRow(
                         label = I18n.tr(state.lang, "float_btn_enable"),
                         checked = state.floatingBtnEnabled,
@@ -1626,7 +1643,7 @@ private fun SettingsScreen(
                         },
                     )
 
-                    // Step 1: Overlay permission
+                    // Overlay permission only
                     Surface(
                         shape = RoundedCornerShape(uiShape.chip),
                         color = palette.inputBg,
@@ -1655,59 +1672,6 @@ private fun SettingsScreen(
                         }
                     }
 
-                    // Step 2: Accessibility 1-click capture
-                    Surface(
-                        shape = RoundedCornerShape(uiShape.chip),
-                        color = palette.inputBg,
-                        border = BorderStroke(1.dp, if (state.accessibilityPermGranted) palette.okGreen.copy(alpha = 0.6f) else palette.cardBorder),
-                        onClick = {
-                            runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(I18n.tr(state.lang, "float_perm_a11y"), color = palette.textPrimary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                text = I18n.tr(state.lang, if (state.accessibilityPermGranted) "float_perm_ok" else "float_perm_grant"),
-                                color = if (state.accessibilityPermGranted) palette.okGreen else palette.accent,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-
-                    // Android 13+/HyperOS restricted settings hint
-                    if (!state.accessibilityPermGranted) {
-                        Surface(
-                            shape = RoundedCornerShape(uiShape.chip),
-                            color = palette.accent.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.30f)),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(I18n.tr(state.lang, "float_restricted_hint"), color = palette.textMuted, fontSize = 11.sp, lineHeight = 15.sp)
-                                OutlinedButton(
-                                    onClick = {
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
-                                            )
-                                        }
-                                    },
-                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.55f)),
-                                    shape = RoundedCornerShape(uiShape.chip),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                ) {
-                                    Text(I18n.tr(state.lang, "float_open_app_info"), color = palette.accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-
                     Text(I18n.tr(state.lang, "float_action_label"), color = palette.textMuted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         ChoicePill(state.floatingBtnAction == "sheet", I18n.tr(state.lang, "float_act_sheet"), palette) { vm.setFloatingBtnAction("sheet") }
@@ -1720,6 +1684,7 @@ private fun SettingsScreen(
                 // 3. Player
                 SettingsCard(title = I18n.tr(state.lang, "set_player"), palette = palette) {
                     SettingsSwitchRow(I18n.tr(state.lang, "gestures_opt"), state.gesturesEnabled, palette, vm::toggleGestures)
+                    SettingsSwitchRow(I18n.tr(state.lang, "up_next_drawer_opt"), state.upNextDrawerEnabled, palette, vm::toggleUpNextDrawer)
                     SettingsSwitchRow(I18n.tr(state.lang, "resume_pos"), state.resumeEnabled, palette, vm::toggleResumeEnabled)
                     SettingsSwitchRow(I18n.tr(state.lang, "player_autonext"), state.autoNext, palette, vm::toggleAutoNext)
                     SettingsSwitchRow(I18n.tr(state.lang, "lyrics_auto"), state.autoLyrics, palette, vm::toggleAutoLyrics)
@@ -2846,8 +2811,12 @@ private fun LibraryTab(
             }
         }
 
-        // #4 Library Grouping & Smart Auto-Playlists strip (List / Folders / Artists / Recent / Top)
-        if (state.libFilter != "playlists") {
+        // #4 Collapsible Library Grouping & Smart Auto-Playlists strip (List / Folders / Artists / Recent / Top)
+        AnimatedVisibility(
+            visible = state.libFilter != "playlists" && state.libGroupBarOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -2924,6 +2893,25 @@ private fun LibraryTab(
                     Text(statsText, color = palette.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 8.dp))
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (state.libFilter != "playlists") {
+                            val grpActive = state.libGroupBarOpen || state.libGroupBy != "none"
+                            Surface(
+                                shape = filterShape,
+                                color = if (grpActive) palette.accent.copy(alpha = 0.18f) else palette.card,
+                                border = BorderStroke(1.dp, if (grpActive) palette.accent else palette.cardBorder),
+                                onClick = vm::toggleLibGroupBar,
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Default.Layers,
+                                        contentDescription = I18n.tr(state.lang, "group_bar_toggle"),
+                                        tint = if (grpActive) palette.accent else palette.textPrimary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
                         Surface(
                             shape = filterShape,
                             color = palette.card,

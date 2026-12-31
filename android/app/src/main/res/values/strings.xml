@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SaveNook</string>
-    <string name="accessibility_desc">Allows SaveNook\'s floating 1-Click button to read the current media link in browsers or trigger Share → Copy link in YouTube, TikTok, Instagram, and SoundCloud only when you tap it.</string>
     <string name="widget_desc">SaveNook Mini-Player</string>
 </resources>

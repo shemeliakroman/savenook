@@ -66,7 +66,6 @@ class FloatingDownloadService : Service() {
     private var wm: WindowManager? = null
     private var bubbleView: FrameLayout? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
-    private var busyCapturing = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -146,7 +145,7 @@ class FloatingDownloadService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_preview_classic)
             .setContentTitle(I18n.tr(lang, "float_btn_title"))
-            .setContentText(I18n.tr(lang, "float_btn_sub"))
+            .setContentText(I18n.tr(lang, "float_btn_sub_v2"))
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(openPi)
@@ -299,35 +298,15 @@ class FloatingDownloadService : Service() {
     }
 
     private fun onBubbleTapped() {
-        if (busyCapturing) return
-        busyCapturing = true
         bubbleView?.animate()?.scaleX(0.86f)?.scaleY(0.86f)?.setDuration(80)?.withEndAction {
             bubbleView?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(110)?.start()
         }?.start()
 
         val prefs = getSharedPreferences("ytd_prefs", Context.MODE_PRIVATE)
         val actionMode = prefs.getString("floating_btn_action", "sheet") ?: "sheet" // sheet | audio | video
-        val a11y = OneClickAccessibilityService.instance
-
-        if (a11y != null) {
-            a11y.triggerOneClickCapture { directUrl, _ ->
-                busyCapturing = false
-                launchQuickCapture(directUrl, actionMode)
-            }
-        } else {
-            busyCapturing = false
-            launchQuickCapture(null, actionMode)
-        }
-    }
-
-    private fun launchQuickCapture(directUrl: String?, actionMode: String) {
         val intent = Intent(applicationContext, QuickShareActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (!directUrl.isNullOrBlank()) {
-                putExtra(Intent.EXTRA_TEXT, directUrl)
-            } else {
-                putExtra(QuickShareActivity.EXTRA_READ_CLIPBOARD, true)
-            }
+            putExtra(QuickShareActivity.EXTRA_READ_CLIPBOARD, true)
             if (actionMode == "audio" || actionMode == "video") {
                 putExtra(QuickShareActivity.EXTRA_INSTANT_MODE, actionMode)
             }

@@ -6,16 +6,24 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -24,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -1256,6 +1265,205 @@ fun LibraryFastScrollbar(
                     )
                 }
             }
+        }
+    }
+}
+
+// ------------------------------------------------------------ Fast Branded Launch Splash Overlay (synced with Library load)
+@Composable
+fun LaunchSplashOverlay(
+    palette: AppPalette,
+    iconId: String,
+    reducedMotion: Boolean,
+    libraryReady: Boolean,
+    onFinished: () -> Unit,
+) {
+    val uiShape = LocalUiShape.current
+    val curReady by rememberUpdatedState(libraryReady)
+    val enterScale = remember { Animatable(if (reducedMotion) 1f else 0.72f) }
+    val enterAlpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    val exitProgress = remember { Animatable(0f) }
+    var wavePhase by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
+        var last = 0L
+        while (isActive) {
+            withFrameNanos { now ->
+                if (last != 0L) {
+                    val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    wavePhase = (wavePhase + dt * 5.2f) % 62.8318f
+                }
+                last = now
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val startMs = System.currentTimeMillis()
+        if (!reducedMotion) {
+            enterAlpha.animateTo(1f, tween(210, easing = FastOutSlowInEasing))
+            enterScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow))
+        }
+        val minHold = if (reducedMotion) 180L else 440L
+        val maxHold = 1200L
+        while (true) {
+            val elapsed = System.currentTimeMillis() - startMs
+            if (elapsed >= maxHold || (elapsed >= minHold && curReady)) break
+            delay(24L)
+        }
+        exitProgress.animateTo(1f, tween(if (reducedMotion) 130 else 230, easing = FastOutSlowInEasing))
+        onFinished()
+    }
+
+    val iconRes = remember(iconId) {
+        when (iconId) {
+            "amoled" -> R.drawable.ic_preview_amoled
+            "violet" -> R.drawable.ic_preview_violet
+            "emerald" -> R.drawable.ic_preview_emerald
+            "ocean" -> R.drawable.ic_preview_ocean
+            "sunset" -> R.drawable.ic_preview_sunset
+            "light" -> R.drawable.ic_preview_light
+            else -> R.drawable.ic_preview_classic
+        }
+    }
+
+    val ex = exitProgress.value
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = (1f - ex).coerceIn(0f, 1f)
+                val sc = 1f + ex * (if (reducedMotion) 0f else 0.06f)
+                scaleX = sc
+                scaleY = sc
+            }
+            .background(palette.bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        // Subtle glowing accent aura behind logo
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            val cy = size.height * 0.46f
+            val pulse = if (reducedMotion) 1f else (0.94f + 0.08f * sin(wavePhase * 0.65f))
+            val r = size.minDimension * 0.44f * pulse
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.accent.copy(alpha = if (palette.isLight) 0.16f else 0.24f),
+                        palette.accentSecondary.copy(alpha = if (palette.isLight) 0.06f else 0.10f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(cx, cy),
+                    radius = r,
+                ),
+                center = Offset(cx, cy),
+                radius = r,
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.graphicsLayer {
+                alpha = enterAlpha.value
+                scaleX = enterScale.value
+                scaleY = enterScale.value
+            },
+        ) {
+            val badgeShape = RoundedCornerShape(if (uiShape.isSquare) 6.dp else 24.dp)
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .shadow(18.dp, badgeShape, ambientColor = palette.accent, spotColor = palette.accent)
+                    .clip(badgeShape)
+                    .background(palette.card),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = "SaveNook",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = "SaveNook",
+                color = palette.textPrimary,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            // Sleek 5-bar loading wave
+            Canvas(modifier = Modifier.width(56.dp).height(18.dp)) {
+                val n = 5
+                val gap = 5.dp.toPx()
+                val bw = ((size.width - gap * (n - 1)) / n).coerceAtLeast(3f)
+                val cr = if (uiShape.isSquare) 0f else bw / 2f
+                for (i in 0 until n) {
+                    val v = if (reducedMotion) {
+                        0.45f + (if (i == 2) 0.35f else 0.12f)
+                    } else {
+                        0.28f + 0.72f * ((sin(wavePhase + i * 0.95f) + 1f) * 0.5f)
+                    }
+                    val bh = (size.height * v).coerceAtLeast(4f)
+                    val x = i * (bw + gap)
+                    val y = (size.height - bh) / 2f
+                    drawRoundRect(
+                        color = lerp(palette.accent, palette.accentSecondary, i / (n - 1f)),
+                        topLeft = Offset(x, y),
+                        size = Size(bw, bh),
+                        cornerRadius = CornerRadius(cr, cr),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ Mini Animated Equalizer Bars (for active track in Up Next)
+@Composable
+fun AnimatedEqualizerBars(
+    isPlaying: Boolean,
+    color: Color,
+    reducedMotion: Boolean = false,
+    modifier: Modifier = Modifier.size(18.dp),
+) {
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(isPlaying, reducedMotion) {
+        if (!isPlaying || reducedMotion) return@LaunchedEffect
+        var last = 0L
+        while (isActive) {
+            withFrameNanos { now ->
+                if (last != 0L) {
+                    val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    phase = (phase + dt * 7.5f) % 62.8318f
+                }
+                last = now
+            }
+        }
+    }
+    Canvas(modifier = modifier) {
+        val bars = 3
+        val gap = size.width * 0.14f
+        val bw = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(2f)
+        val staticH = floatArrayOf(0.45f, 0.80f, 0.58f)
+        for (i in 0 until bars) {
+            val f = if (isPlaying && !reducedMotion) {
+                0.24f + 0.76f * ((sin(phase + i * 2.1f) + 1f) * 0.5f)
+            } else {
+                staticH[i]
+            }
+            val bh = (size.height * f).coerceAtLeast(3f)
+            val x = i * (bw + gap)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x, size.height - bh),
+                size = Size(bw, bh),
+                cornerRadius = CornerRadius(bw / 2f, bw / 2f),
+            )
         }
     }
 }
